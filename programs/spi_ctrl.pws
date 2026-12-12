@@ -1,0 +1,39 @@
+; SPI controller, any mode (-D CPOL=0|1 -D CPHA=0|1), MSB first, 8-bit frames, chip select per transaction.
+; TX FIFO protocol: one header word N-1 (number of bytes minus one), then N data bytes (low 8 bits).
+; Every byte received on MISO is pushed to the RX FIFO (low 8 bits). 4 ticks per SCK period:
+;   f_SCK = f_clk / (4 * clkdiv); clkdiv >= 2 because the inputs pass a 2-flop synchroniser.
+.program spi_ctrl
+.define CPOL 0
+.define CPHA 0
+.define SCK uo1
+.define MOSI uo2
+.define CS uo3
+.define MISO ui1
+.define IDLE CPOL
+.define ACT 1-CPOL
+.define D ACT-IDLE
+.define OUTSIDE IDLE+CPHA*D             ; SCK level while MOSI changes
+.define INSIDE ACT-CPHA*D               ; SCK level while MISO is sampled
+.clkdiv 2
+.sideset SCK 1
+.out MOSI 1
+.set CS 1
+.in MISO
+.shift out=left in=left
+.init_pins (1<<CS)|(IDLE<<SCK) (1<<CS)|(IDLE<<SCK)
+.wrap_target
+    pull block              side IDLE
+    mov x, osr              side IDLE   ; byte count - 1
+    set pins, 0             side IDLE   ; CS low
+byte:
+    pull block              side IDLE
+    out null, 8             side IDLE   ; data is in OSR[7:0]; shift left drops the high byte
+    set y, 7                side IDLE
+bit:
+    out pins, 1             side OUTSIDE [1]
+    in pins, 1              side INSIDE
+    jmp y--, bit            side INSIDE
+    push block              side IDLE
+    jmp x--, byte           side IDLE
+    set pins, 1             side IDLE [1] ; CS high
+.wrap

@@ -1,0 +1,98 @@
+# ProtoWeave verification
+
+Verification has four layers. Each checks the one below it against an independent reference.
+
+## 1. Golden model (Julia): `jx/test_protocols.jl`
+
+The design source, `pw_step` in `jx/pw_core.jl`, is the cycle-accurate model. `jx/pw_sim.jl` wraps it with:
+
+- behavioural SRAMs (one-cycle synchronous read, like the IHP macro);
+- the pads and open-drain bus resolution with pull-ups;
+- a bit-level host SPI master.
+
+Every host access in the tests goes through the real host SPI pins. The protocol peers in `jx/peers.jl` are written
+independently of the design:
+
+- a UART receiver (centre sampling, parity check) and transmitter (programmable baud, so it can be mismatched);
+- an SPI target in all four modes;
+- an I2C EEPROM-style target (open drain, ACK/NACK, repeated START, programmable clock stretching).
+
+The peers also count bus contention.
+
+| test | checks |
+|---|---|
+| host interface | ID, register R/W, all 256 IMEM words of SM1 and SM3 (and the SRAM contents), four independent register files, SMEN, PINOUT on the pads |
+| UART TX 8N1 | 24 bytes incl. 0x00/0xFF/0x55/0xAA, no framing errors |
+| UART RX 8N1 | 24 random bytes at nominal, +2 %, -2 % baud and at 50 ticks/bit; break/framing error raises v0 and pushes nothing |
+| SPI controller modes 0-3 | 10 random bytes each way, one CS frame, SCK idles at CPOL |
+| I2C controller, stretch 0 / 40 | write 2 bytes at a register, repeated-START readback, all ACKs, NACK on a missing address, no contention |
+| four protocols concurrently | UART TX (SM0) + SPI (SM1) + I2C (SM2) + UART RX (SM3) at once, no contention |
+| two protocols concurrently + live reprogramming | UART TX + SPI at once; SM0 is reloaded as a UART receiver while SPI keeps running; then SM1 is reloaded as an I2C controller while the UART keeps receiving |
+| UART 8E1 / 8O1 | ALU parity instruction, receiver checks the parity bit |
+| CRC-32 engine | CRC-32 of "123456789" = 0xCBF43926; residue 0xDEBB20E3 and `jmp crcok` after appending the CRC |
+
+Result: **72 / 72 pass** (`julia --project=<JuliaXLS> jx/test_protocols.jl`).
+
+## 2. RTL equivalence (Julia model vs generated Verilog): `jx/trace_equiv.jl`
+
+Every golden-model test run records each clock's full input vector (pads plus SRAM read data) and full output vector
+(pads, SRAM address/write enables/write data). The MealyXLS vector test bench replays each trace on the
+JuliaXLS-generated `src/pw_core.v` in Icarus Verilog and compares all 73 output bits on every clock.
+
+Result: **18 traces, 2,230,384 clock cycles, 0 mismatches.**
+
+## 3. cocotb (RTL and gate level): `test/test.py`
+
+This is the Tiny Tapeout test bench (`tb.v` plus the IHP SRAM behavioural model). It runs the top-level
+`tt_um_jxls_protoweave` with the real SRAM macro model, through the host SPI port, using the same assembler
+(`tools/pwasm.py`) and host library (`tools/pwhost.py`) that the demo board uses. Peers are written in Python.
+
+| test | |
+|---|---|
+| test_host_interface | ID, IMEM write/readback, PINOUT |
+| test_uart_tx | 4 bytes 8N1 |
+| test_spi_loopback | MOSI->MISO loopback, 3 bytes |
+| test_i2c | write then repeated-START read from an I2C target model (SM2) |
+| test_uart_8e1 | parity framing |
+| test_crc32 | against Python `zlib.crc32` (SM3) |
+
+Results: RTL **6 / 6 pass** (`make -B` in `test/`). Gate level, on the submission netlist with the sg13cmos5l cell
+models and the SRAM model (`test/run_gl.sh`, the same files as TT's gl_test action): **6 / 6 pass**.
+
+## 4. Physical sign-off
+
+Flow: TT's `tt_tool.py --create-user-config`, then LibreLane **3.1.0rc1 in its official image**
+(`ghcr.io/librelane/librelane:3.1.0rc1`, OpenROAD 26.4, Magic 8.3.706, Netgen 1.5.333), which is what
+`tt-gds-action@ttihp27a` runs for ihp-sg13cmos5l. PDK IHP-Open-PDK e73adb40. Constraints: `src/protoweave.sdc`
+(20 ns clock, 0.25 ns uncertainty, I/O budgets of the TT mux).
+
+| check | result |
+|---|---|
+| setup, slow 1.08 V 125 C | WNS **+1.73 ns** at 20 ns (Fmax about 54 MHz worst case) |
+| setup, typical 1.20 V 25 C | WNS +8.48 ns (about 87 MHz) |
+| setup, fast 1.32 V -40 C | WNS +9.86 ns |
+| hold, all corners | WNS +0.12 ns (fast corner), 0 violations |
+| detailed routing | 0 DRC violations |
+| LVS (Netgen) | circuits match uniquely, 0 device / 0 net differences |
+| antenna | 0 violating nets (87 diodes) |
+| TT precheck (KLayout SG13CMOS5L DRC deck, zero area, pin labels, boundary, layers, pins, cell names, Verilog) | **10 / 10 pass**, 0 DRC items |
+| power (typical, 50 MHz, vectorless) | 10.7 mW |
+| standard cells | 18,413 instances, 305k um2 after repair (28.6 % of the core); 1 x 1024x32 SRAM |
+
+Open items:
+- 63 max-slew and 20 max-cap warnings remain (LibreLane warnings, not sign-off errors).
+- `RUN_IRDROP_REPORT` is off: with this LibreLane release, PSM reports the TT SRAM stripe recipe as shorted to the
+  macro's Metal4 OBS band, and TT's own ttihp-cmos5l-sram-example fails the same way. The macro GDS has no Metal4
+  under the stripes there and LVS is clean. The same layout's IR drop with the previous OpenROAD release was
+  0.18 mV worst.
+- The precheck ran locally with KLayout 0.30.12 (TT pins 0.30.4 through Nix); the GitHub action re-runs it.
+
+## Tool and AI use
+
+- JuliaXLS (Julia -> XLS IR -> Verilog) generated the RTL from `jx/pw_core.jl`. The same function is the golden
+  model, so the model and the RTL cannot drift apart.
+- Icarus Verilog, cocotb, LibreLane/OpenROAD/Yosys/KLayout/Magic/Netgen (official LibreLane image for hardening; iic-osic-tools container for simulation) and the TT
+  support tools (precheck).
+- An AI coding assistant (Claude) wrote large parts of the Julia core, assembler, programs, test benches and
+  documentation under the author's direction. The results above are what the tools report; nothing was
+  hand-edited in the generated Verilog.

@@ -1,0 +1,19 @@
+; CRC engine: CRC-32 (IEEE 802.3 / zlib, reflected, init 0xFFFFFFFF) of the bytes pushed to the TX FIFO, one bit
+; per tick. The host reads the CRC register (SM register 9); the CRC is its complement. Feeding the message
+; followed by its CRC (LSB first) leaves the residue 0xDEBB20E3, which `jmp crcok` tests: the SM then sets v1.
+; Any other polynomial / width / bit order: change the .crc line (e.g. USB CRC16: poly=0xA001 init=0xFFFF).
+.program crc32
+.crc poly=0xEDB88320 init=0xFFFFFFFF check=0xDEBB20E3
+.shift out=right
+.wrap_target
+top:
+    pull block
+    set y, 7
+bit:
+    out null, 1 crc
+    jmp y--, bit
+    jmp crcok, good
+    jmp top
+good:
+    setp v1, 1
+.wrap

@@ -1,0 +1,24 @@
+; UART receiver, 8N1, LSB first, 8 ticks per bit (clkdiv = f_clk / (8 * baud)).
+; Each received byte is pushed to the RX FIFO in bits [15:8] (ISR shifts right). Framing errors (stop bit low)
+; set virtual pin v0 (pin 24) and the byte is dropped.
+.program uart_rx
+.define RX ui0
+.clkdiv 54.25
+.in RX
+.jmp_pin RX
+.shift in=right
+.wrap_target
+start:
+    wait 0 pin 0              ; start bit edge
+    set x, 7          [10]    ; to the middle of data bit 0 (12 ticks after the edge)
+bitloop:
+    in pins, 1
+    jmp x--, bitloop  [6]
+    jmp pin, good_stop        ; stop bit must be high
+    setp v0, 1                ; framing error / break: sticky flag on virtual pin 24
+    wait 1 pin 0              ; wait for the line to go idle
+    mov isr, null
+    jmp start
+good_stop:
+    push block
+.wrap

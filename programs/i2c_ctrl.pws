@@ -1,0 +1,73 @@
+; I2C controller with clock stretching, on open-drain pins SDA = uio0, SCL = uio1 (external pull-ups).
+; Each TX FIFO word is one byte command:  [15:8] data byte,  bit0 START (or repeated START) before the byte,
+;   bit1 STOP after the byte,  bit2 READ (receive a byte instead of sending one),  bit3 NACK the received byte.
+; RX FIFO: write -> the target's ACK bit (0 = ACK);  read -> the received byte (low 8 bits).
+; Quarter-period ticks: clkdiv ~= f_clk / (7 * f_SCL)    (100 kHz at 50 MHz: 71)
+.program i2c_ctrl
+.define SDA uio0
+.define SCL uio1
+.clkdiv 71
+.od (1<<SDA)|(1<<SCL)
+.init_pins (1<<SDA)|(1<<SCL) (1<<SDA)|(1<<SCL)
+.out SDA 1
+.in SDA
+.shift out=left in=left
+.wrap_target
+cmd:
+    pull block
+    mov x, osr                ; flags stay in X, data byte in OSR[15:8]
+    tst x, 1
+    jmp z, nostart
+    setp SDA, 1        [1]    ; (repeated) START: SDA high, SCL high, SDA low, SCL low
+    setp SCL, 1
+    wait 1 gpio SCL    [1]
+    setp SDA, 0        [1]
+    setp SCL, 0        [1]
+nostart:
+    tst x, 4
+    jmp nz, rd
+    set y, 7
+wbit:
+    out pins, 1        [1]    ; SDA = next bit while SCL is low
+    setp SCL, 1
+    wait 1 gpio SCL    [1]    ; clock stretching
+    setp SCL, 0
+    jmp y--, wbit
+    setp SDA, 1        [1]    ; release SDA for the target's ACK
+    setp SCL, 1
+    wait 1 gpio SCL    [1]
+    in pins, 1                ; ACK bit
+    setp SCL, 0
+    push block
+    jmp stop
+rd:
+    setp SDA, 1               ; release SDA
+    set y, 7
+rbit:
+    nop                [1]
+    setp SCL, 1
+    wait 1 gpio SCL    [1]
+    in pins, 1
+    setp SCL, 0
+    jmp y--, rbit
+    tst x, 8
+    jmp nz, nack
+    setp SDA, 0               ; ACK
+    jmp ackclk
+nack:
+    setp SDA, 1
+ackclk:
+    nop                [1]
+    setp SCL, 1
+    wait 1 gpio SCL    [1]
+    setp SCL, 0
+    setp SDA, 1
+    push block
+stop:
+    tst x, 2
+    jmp z, cmd
+    setp SDA, 0        [1]    ; STOP: SDA low, SCL high, SDA high
+    setp SCL, 1
+    wait 1 gpio SCL    [1]
+    setp SDA, 1        [1]
+.wrap
