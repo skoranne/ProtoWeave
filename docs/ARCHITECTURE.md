@@ -98,7 +98,7 @@ Globals:
 
 ## Why a barrel
 
-The 8x4 IHP tile has only Metal2-Metal4 for signal routing (TopMetal1 belongs to the chip-level grid), and Metal3 is
+The IHP tile has only Metal2-Metal4 for signal routing (TopMetal1 belongs to the chip-level grid), and Metal3 is
 the only horizontal signal layer. With one datapath per SM:
 
 | build | std-cell area (yosys) | result |
