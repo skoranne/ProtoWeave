@@ -15,7 +15,7 @@ cycle-accurate golden model used by the tests.
 
 | | |
 |---|---|
-| Tiles | 5x4, IHP SG13CMOS5L, 1 x RM_IHPSG13_1P_1024x32 SRAM |
+| Tiles | 8x4 (1724 x 711 um), IHP SG13CMOS5L, 1 x RM_IHPSG13_1P_1024x32 SRAM |
 | Clock | 50 MHz target, signed off at 20 ns at all corners (slow corner +1.73 ns); constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
 | State machines | 4 (barrel, 12.5 M steps/s each at 50 MHz), each with 256 instructions, 4-word TX/RX FIFOs, X/Y/Z, ISR/OSR, ALU with Z/C flags, CRC-32 |
 | Pins | 8 bidirectional (per-pin open drain), 7 outputs, 5 inputs, 8 virtual flag pins; host SPI on ui[7:5]/uo[7] |
