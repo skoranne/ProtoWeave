@@ -1,0 +1,9 @@
+# Area of the JuliaXLS learned protocol engine (jx/learn/rtl/lpe_core.v), IHP sg13cmos5l typical library.
+# On the box, in the LibreLane 3.1.0rc1 container with the PDK at /pdk:  yosys -p "script jx/learn/area.ys"
+read_verilog -sv jx/learn/rtl/lpe_core.v
+synth -top lpe_core -flatten
+dfflibmap -liberty /pdk/ciel/ihp-sg13/versions/e73adb4045731ddec21634146d536380057f6a26/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib
+abc -liberty /pdk/ciel/ihp-sg13/versions/e73adb4045731ddec21634146d536380057f6a26/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib -D 22000
+opt_clean
+write_verilog -noattr jx/learn/rtl/lpe_core.nl.v
+stat -liberty /pdk/ciel/ihp-sg13/versions/e73adb4045731ddec21634146d536380057f6a26/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib

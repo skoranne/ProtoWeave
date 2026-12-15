@@ -31,6 +31,9 @@ cycle-accurate golden model used by the tests.
 - [docs/PROTOCOL_COMPILER.md](docs/PROTOCOL_COMPILER.md): the protocol compiler: describe the interfaces in JSON or a
   table (UART family, SPI, I2C, USB, CAN, 10BASE-T, AXI4-Stream, 4-phase / 2-phase / credit NoC links, or your own
   protocol in a few lines of Julia) and get the chip image.
+- [docs/LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md): feasibility study of a learned protocol engine: show the
+  chip a device answering a master, and it learns to answer in its place (I2C, CAN, USB low speed; JuliaXLS RTL, not
+  in the tile).
 - [docs/FORMAL.md](docs/FORMAL.md): property checking from the ISA semantics (Lean proofs) through the Julia model
   to the RTL and the gate-level netlist.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md): verification plan and results, plus tool and AI use.
@@ -45,6 +48,7 @@ cycle-accurate golden model used by the tests.
 | `jx/pwc/` | protocol compiler (`pwc.jl` CLI, `ProtoWeaveCompiler.jl` module `PWC`, one file per protocol family) |
 | `jx/peers_generic.jl`, `jx/test_compiler.jl` | parameterised peers (UART, SPI, CAN node, pin monitor) and the compiler tests |
 | `examples/protocols/` | compiler specs (JSON and Markdown tables) and a user-defined protocol (`ws2812.jl`) |
+| `jx/learn/` | learned protocol engine study: `lpe.jl` (JuliaXLS), `lpe_sim.jl` (bus, teachers, host search), `test_lpe.jl`, `build_lpe.jl`, `rtl/lpe_core.v` |
 | `formal/` | Lean proofs, Julia-to-Lean conformance, SymbiYosys properties, RTL-vs-gate equivalence |
 | `jx/trace_equiv.jl` | replays all golden-model traces on the generated Verilog, every output on every clock |
 | `src/project.v` | TT top level: core + SRAM macros |
@@ -67,6 +71,7 @@ cd test && make -B GATES=yes                      # cocotb, gate level (after ha
 python3 tools/pwasm.py programs/uart_tx.pws       # assemble a program
 julia --project=<env> jx/pwc/pwc.jl examples/protocols/mixed.md -o out/   # compile a protocol spec to a chip image
 julia --project=<env> jx/test_compiler.jl          # protocol compiler tests (golden model)
+julia --project=<env> jx/learn/test_lpe.jl         # learned protocol engine study (I2C, CAN, USB LS)
 ```
 
 The GDS is built by the Tiny Tapeout GitHub action (LibreLane, IHP SG13CMOS5L, SRAM macro recipe from

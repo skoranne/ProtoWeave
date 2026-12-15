@@ -157,6 +157,23 @@ Fast lane:
 | 15 | 0x48F | LSTAT | read: [0] TX busy, [1] RX armed, [2] in a frame, [3] frame done, [4] CRC good, [5] overflow, [6] stuffing error, [31:16] frame bits after the sync word; write: [31] abort TX, [30] disarm RX |
 | 16-18 | 0x490-0x492 | LCRCPOLY, LCRCINIT, LCRCCHK | CRC (reset: Ethernet 0xEDB88320, 0xFFFFFFFF, residue 0xDEBB20E3) |
 
+## Learned protocol engine (study, not in the tile)
+
+The state machines run protocols the host programs. A separate study, [LEARNED_PROTOCOLS.md](LEARNED_PROTOCOLS.md),
+looks at the opposite case: the chip learns a protocol by watching a device answer a master.
+
+- **Slots.** A slot engine with resynchronisation on edges cuts the bus into bit slots.
+- **Learned on chip:** the bit time (to 1/16 clock) and the frame sync pattern.
+- **Response tables.** For each slot the engine predicts whether to drive the next one, and to which levels. It
+  uses two tables in two SRAM quarters:
+  - a direct table indexed by a frame field and the destuffed position;
+  - an exception table indexed by a hash of the recent symbols.
+- **Host search.** A short search on the host chooses the history length, the field and the bit-stuffing rule.
+
+In simulation it answers unseen I2C, CAN and USB low-speed traffic without error. Compiled with JuliaXLS it is 55k
+um2 of std cells and 519 flip-flops, closing 22 ns at the slow corner before layout. It would share the SRAM the way
+the fast lane does.
+
 ## Why a barrel
 
 The 8x4 IHP tile has only Metal2-Metal4 for signal routing (TopMetal1 belongs to the chip-level grid), and Metal3 is
