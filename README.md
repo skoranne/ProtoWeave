@@ -18,6 +18,7 @@ cycle-accurate golden model used by the tests.
 | Tiles | 8x4 (1724 x 711 um), IHP SG13CMOS5L, 1 x RM_IHPSG13_1P_1024x32 SRAM |
 | Clock | 50 MHz target, signed off at 20 ns at all corners (slow corner +1.73 ns); constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
 | State machines | 4 (barrel, 12.5 M steps/s each at 50 MHz), each with 256 instructions, 4-word TX/RX FIFOs, X/Y/Z, ISR/OSR, ALU with Z/C flags, CRC-32 |
+| Fast serial lane | full-clock-rate SERDES: NRZ / NRZI / Manchester, bit stuffing, sync word, CRC, end-of-packet states, both-edge input sampling; frame buffers in stopped SMs' program memory. 10BASE-T Ethernet frames at a 40 MHz clock |
 | Pins | 8 bidirectional (per-pin open drain), 7 outputs, 5 inputs, 8 virtual flag pins; host SPI on ui[7:5]/uo[7] |
 
 ## Documents
@@ -25,6 +26,13 @@ cycle-accurate golden model used by the tests.
 - [docs/info.md](docs/info.md): Tiny Tapeout datasheet page (how it works, how to test).
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): block diagram, host protocol and register map.
 - [docs/ISA.md](docs/ISA.md): instruction set and assembler directives.
+- [docs/USER_GUIDE.md](docs/USER_GUIDE.md): adding a protocol, step by step, with USB low-speed as the worked example.
+- [docs/ETHERNET_TUTORIAL.md](docs/ETHERNET_TUTORIAL.md): tutorial: 10BASE-T Ethernet, from link pulses and auto-negotiation on the state machines to frames (ARP, ping) on the fast serial lane.
+- [docs/PROTOCOL_COMPILER.md](docs/PROTOCOL_COMPILER.md): the protocol compiler: describe the interfaces in JSON or a
+  table (UART family, SPI, I2C, USB, CAN, 10BASE-T, AXI4-Stream, 4-phase / 2-phase / credit NoC links, or your own
+  protocol in a few lines of Julia) and get the chip image.
+- [docs/FORMAL.md](docs/FORMAL.md): property checking from the ISA semantics (Lean proofs) through the Julia model
+  to the RTL and the gate-level netlist.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md): verification plan and results, plus tool and AI use.
 
 ## Repository map
@@ -34,11 +42,18 @@ cycle-accurate golden model used by the tests.
 | `jx/pw_core.jl` | the design (JuliaXLS source and golden model) |
 | `jx/build_rtl.jl` | JuliaXLS -> `src/pw_core.v` |
 | `jx/pw_sim.jl`, `jx/peers.jl`, `jx/test_protocols.jl` | golden-model simulator, independent protocol peers, tests |
+| `jx/pwc/` | protocol compiler (`pwc.jl` CLI, `ProtoWeaveCompiler.jl` module `PWC`, one file per protocol family) |
+| `jx/peers_generic.jl`, `jx/test_compiler.jl` | parameterised peers (UART, SPI, CAN node, pin monitor) and the compiler tests |
+| `examples/protocols/` | compiler specs (JSON and Markdown tables) and a user-defined protocol (`ws2812.jl`) |
+| `formal/` | Lean proofs, Julia-to-Lean conformance, SymbiYosys properties, RTL-vs-gate equivalence |
 | `jx/trace_equiv.jl` | replays all golden-model traces on the generated Verilog, every output on every clock |
 | `src/project.v` | TT top level: core + SRAM macros |
 | `tools/pwasm.py` | assembler (`.pws` -> JSON / hex) |
 | `tools/pwhost.py` | host driver (any SPI transport); `tools/pw_mpy_demo.py` for the RP2350 demo board |
-| `programs/` | `uart_tx`, `uart_rx`, `uart_tx_8e1`, `spi_ctrl` (modes 0-3), `i2c_ctrl`, `crc32` |
+| `tools/pwusb.py` | host side of the USB low-speed device (FIFO formats, RX stream decoder) |
+| `tools/pwcan.py` | host side of CAN (CRC-15, bit stuffing, frame parsing) |
+| `tools/pweth10.py` | host side of 10BASE-T: auto-negotiation (code words, arbitration, resolution), frames on the fast lane, ARP and ping replies |
+| `programs/` | `uart_tx`, `uart_rx`, `uart_tx_8e1`, `spi_ctrl` (modes 0-3), `i2c_ctrl`, `crc32`, `usb_ls_dev` (USB 1.1 low-speed device, bit and link level), `eth10_flp_tx` / `eth10_flp_rx` (10BASE-T link pulses, auto-negotiation), `eth10_rxq` (Ethernet receive queue on the fast lane) |
 | `test/` | cocotb test bench (RTL and gate level) |
 
 ## Building and testing
@@ -50,6 +65,8 @@ julia --project=<JuliaXLS> jx/trace_equiv.jl      # writes jx/equiv/run.sh (Icar
 cd test && make -B                                # cocotb, RTL
 cd test && make -B GATES=yes                      # cocotb, gate level (after hardening)
 python3 tools/pwasm.py programs/uart_tx.pws       # assemble a program
+julia --project=<env> jx/pwc/pwc.jl examples/protocols/mixed.md -o out/   # compile a protocol spec to a chip image
+julia --project=<env> jx/test_compiler.jl          # protocol compiler tests (golden model)
 ```
 
 The GDS is built by the Tiny Tapeout GitHub action (LibreLane, IHP SG13CMOS5L, SRAM macro recipe from

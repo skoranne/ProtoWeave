@@ -1,0 +1,6 @@
+{
+  "clock_hz": 48000000,
+  "channels": [
+    {"name": "usb", "protocol": "usb_fs", "pins": {"dp": "uo2", "dm": "uo3", "rx_dp": "ui1", "rx_dm": "ui2"}}
+  ]
+}

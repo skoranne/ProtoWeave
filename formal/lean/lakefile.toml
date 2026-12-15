@@ -1,0 +1,10 @@
+name = "protoweave_formal"
+version = "0.1.0"
+defaultTargets = ["ProtoWeave", "pwtrace"]
+
+[[lean_lib]]
+name = "ProtoWeave"
+
+[[lean_exe]]
+name = "pwtrace"
+root = "Main"

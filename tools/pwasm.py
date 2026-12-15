@@ -17,9 +17,10 @@ JMP_COND = {"": 0, "always": 0, "!x": 1, "x--": 2, "!y": 3, "y--": 4, "x!=y": 5,
             "!pin": 8, "z": 9, "nz": 10, "c": 11, "nc": 12, "txne": 13, "z--": 14, "crcok": 15}
 IN_SRC = {"pins": 0, "x": 1, "y": 2, "null": 3, "z": 4, "time": 5, "isr": 6, "osr": 7}
 OUT_DST = {"pins": 0, "x": 1, "y": 2, "null": 3, "pindirs": 4, "pc": 5, "isr": 6, "z": 7}
-MOV_DST = {"pins": 0, "x": 1, "y": 2, "z": 3, "isr": 5, "osr": 6, "pc": 7, "pindirs": 8, "crc": 9, "crchi": 10}
+MOV_DST = {"pins": 0, "x": 1, "y": 2, "z": 3, "isr": 5, "osr": 6, "pc": 7, "pindirs": 8, "crc": 9, "crchi": 10,
+           "lcmd": 11}
 MOV_SRC = {"pins": 0, "x": 1, "y": 2, "z": 3, "pinshi": 4, "isr": 5, "osr": 6, "null": 7, "status": 8, "crc": 9,
-           "time": 10, "rawpins": 11, "pc": 12, "crchi": 13}
+           "time": 10, "rawpins": 11, "pc": 12, "crchi": 13, "lstat": 14, "llen": 15}
 SET_DST = {"pins": 0, "x": 1, "y": 2, "z": 3, "pindirs": 5}
 ALU_OPS = {"add": 0, "sub": 1, "and": 2, "or": 3, "xor": 4, "shl": 5, "shr": 6, "cmp": 7, "tst": 8, "par": 9,
            "ld": 10}
@@ -50,6 +51,8 @@ def parse_int(tok, defs):
             return ev(n.body)
         if isinstance(n, ast.Constant) and isinstance(n.value, int):
             return n.value
+        if type(n).__name__ == "Num" and isinstance(n.n, int):      # Python < 3.8
+            return n.n
         if isinstance(n, ast.Name):
             if n.id in defs:
                 return defs[n.id]
@@ -84,7 +87,7 @@ def assemble(text, defines=None, fname="<input>"):
     wrap = None
     # pass 1: directives, labels
     for ln, raw in enumerate(text.splitlines(), 1):
-        line = re.split(r"[;#]|//", raw, maxsplit=1)[0].strip()
+        line = re.split(r"[;#]|(?:^|\s)//", raw, maxsplit=1)[0].strip()   # `//` after a space: comment; else division
         if not line:
             continue
         while True:
@@ -200,9 +203,10 @@ def assemble(text, defines=None, fname="<input>"):
 
     words = []
     listing = []
+    edefs = {**labels, **defs}          # labels are also immediates (e.g. `set x, label` + `mov pc, x` returns)
     for addr, (ln, line) in enumerate(lines):
         try:
-            w = encode(line, defs, target, cfg)
+            w = encode(line, edefs, target, cfg)
         except AsmError as e:
             raise AsmError(f"{fname}:{ln}: {e}  ({line})")
         except (IndexError, ValueError, KeyError) as e:

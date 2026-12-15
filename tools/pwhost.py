@@ -83,6 +83,21 @@ class ProtoWeave:
         if start:
             self.wsm(sm, "ctrl", (pc << 8) | 0x1)
 
+    def load_image(self, image):
+        """Program the chip with a protocol compiler image (jx/pwc: image.json, or its dict): every register write in
+        order (stop all SMs, programs, configuration, pins, fast lane, start together). Returns the image."""
+        if isinstance(image, str):
+            import json
+            with open(image) as fh:
+                image = json.load(fh)
+        for w in image["writes"]:
+            self.write(w["addr"], w["words"])
+        return image
+
+    def channel_sm(self, image, channel, role):
+        """The SM that runs `role` of `channel` in a compiled image."""
+        return next(p["sm"] for p in image["programs"] if p["channel"] == channel and p["role"] == role)
+
     def read_program(self, sm, n):
         return self.read(sm << 8, n)
 

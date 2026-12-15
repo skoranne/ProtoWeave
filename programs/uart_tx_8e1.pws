@@ -1,9 +1,9 @@
 ; UART transmitter, 8E1 (even parity), LSB first, 8 ticks per bit. Shows the ALU parity instruction.
-;   clkdiv = f_clk / (8 * baud). -D ODD=1 gives odd parity.
+;   clkdiv = f_clk / (32 * baud) (an SM tick is 4 * clkdiv clocks). -D ODD=1 gives odd parity.
 .program uart_tx_8e1
 .define TX uo0
 .define ODD 0
-.clkdiv 54.25
+.clkdiv 13.5625
 .sideset TX 1
 .out TX 1
 .init_pins 1<<8 1<<8

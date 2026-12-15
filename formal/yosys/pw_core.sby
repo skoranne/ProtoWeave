@@ -1,0 +1,26 @@
+# Program-independent invariants of src/pw_core.v (see docs/FORMAL.md). run_props.sh generates build/pw_core_formal.v.
+[tasks]
+inv       # P1 irb == ~ir, P2 slot +1 per clock, P3 TIME +1 per clock, P5 SRAM writes, P6 reset outputs (k-induction)
+quiet     # P4: host port idle => no SRAM write, no pin driven, state frozen at reset values (k-induction)
+reach     # reachability: an SRAM write happens (asserts "never mwe" and expects a counterexample)
+
+[options]
+inv: mode prove
+quiet: mode prove
+reach: mode bmc
+reach: depth 160
+reach: expect fail
+
+[engines]
+inv: abc pdr
+quiet: abc pdr
+reach: abc bmc3
+
+[script]
+inv: read -formal pw_core_formal.v
+reach: read -formal -DREACH pw_core_formal.v
+quiet: read -formal -DQUIESCENT pw_core_formal.v
+prep -top pw_core
+
+[files]
+build/pw_core_formal.v

@@ -1,0 +1,336 @@
+; USB 1.1 low-speed (1.5 Mb/s) device, bit level and link level, on ONE state machine (half duplex, like the bus).
+;
+;   D+ = uio0, D- = uio1 (external 1.5 kOhm pull-up on D- to 3.3 V marks a low-speed device; series resistors).
+;   8 SM ticks per bit, an SM tick is 4 * clkdiv clocks: clkdiv = f_clk / 48 MHz   (48 MHz clock: clkdiv 1).
+;
+; The state machine does everything that has a deadline: SYNC detection, NRZI decoding/encoding, bit (un)stuffing,
+; EOP detection and generation, CRC16 checking and generation, and the handshake replies, which the USB host expects
+; within 7.5 bit times of its own EOP:
+;   - a DATA0/DATA1 packet with a good CRC16          -> ACK
+;   - an IN token with a packet staged by the host    -> that DATA packet (CRC16 appended here)
+;   - an IN token with nothing staged                 -> NAK
+; Everything else (descriptors, requests, addresses, data toggles, endpoint logic) is the host software's job.
+;
+; TX FIFO (host -> device), one IN reply at a time:
+;   header word [7:0] PID byte (0xC3 DATA0, 0x4B DATA1), [15:8] 8*n-1 for n = 1..8 data bytes, 0 for a zero-length
+;   packet; then ceil(n/2) data words, two bytes per word, low byte first. The idle loop moves the header into OSR
+;   as soon as it arrives, so the four FIFO words are free for the eight data bytes.
+; RX FIFO (device -> host), every packet seen on the bus, bit 0 of each word is a tag:
+;   tag 0: 15 received bits in [15:1], oldest bit in bit 1 (PID first, LSB first, stuff bits removed)
+;   tag 1: end of packet: [15:4] Y (packet bits = 8 + 4095 - Y), bit 1 = CRC16 good, bit 2 = bit-stuff error.
+;          The word before it holds the last (packet bits mod 15) bits, top aligned.
+; Virtual pins v0-v7 hold the PID of the last packet, bit-reversed (v0 = PID bit 7).
+;
+; Timing discipline: every path through a bit body takes exactly 8 ticks. RX samples D+ at tick +0 of a bit (its
+; centre); TX changes the line at tick +3. A bit-stuffing path takes 16 ticks (the stuffed bit is a whole bit).
+; Registers: RX  X = ones left before a stuffed zero, Y = bit counter, Z = scratch, ISR = data, OSR = staged header.
+;            TX  ISR = ones left before a stuffed zero, Y = bit counter, Z = current data bit, OSR = data.
+.program usb_ls_dev
+.define DP uio0
+.define DM uio1
+.define J 2                         ; set-pin values: bit 0 = D+, bit 1 = D-
+.define K 1
+.define SE0 0
+.define PID_IN 0x69
+.define PID_DATA0 0xC3
+.define PID_DATA1 0x4B
+.clkdiv 1
+.in DP                              ; in pins: bit 0 = D+, bit 1 = D-
+.jmp_pin DP
+.set DP 2                           ; set pins / pindirs: D+, D-
+.out v0 8                           ; mov pins: the PID of the received packet to v0-v7
+.shift in=right out=right autopush=15 autopull=16
+.crc poly=0xA001 init=0xFFFF check=0xB001
+.init_pins (1<<DP)|(1<<DM) (1<<DM)  ; J while not driving
+.init_dirs (1<<DP)|(1<<DM) 0
+
+; ------------------------------------------------------------------------------------------------ idle, SYNC
+.wrap_target
+idle:   jmp pin, hunt0                 ; D+ high: K, a SYNC has started
+        jmp !osre, idle                ; an IN reply header is already held in OSR
+        jmp txne, idle_pull
+        jmp idle
+idle_pull:
+        pull                           ; header word -> OSR, then wrap to idle
+.wrap
+hunt0:  wait 0 pin 0                   ; J
+hunt:   wait 1 pin 0                   ; T: J -> K edge (resynchronise on every SYNC edge)
+        nop                      [10]  ; T+1 .. T+11
+        jmp pin, synced                ; T+12, centre of the next bit: still K -> "KK", the end of SYNC
+        jmp hunt
+synced: set y, 7                       ; T+13: 8 PID bits
+        set x, 5                       ;       the last SYNC bit was a one
+        mov crc, ~null                 ;       CRC16 init 0xFFFF (fed from the first bit after the PID)
+        mov isr, null
+        jmp PK                   [2]   ; T+17 -> PK at T+20, the centre of PID bit 0
+
+; ------------------------------------------------------------------------------------------------ RX: PID
+; PK / PJ: the line was K / J in the previous bit. A one keeps the level, a zero changes it; after six ones the
+; transmitter stuffs a zero, which is dropped (X counts the ones left).
+PK:     jmp pin, PK1                   ; +0  sample D+
+        jmp !x, PK_st                  ; +1  K -> J: zero
+        in null, 1                     ; +2
+        set x, 6                       ; +3
+        jmp !y, PJ_end           [1]   ; +4  last PID bit -> +6
+        jmp y--, PJ              [1]   ; +6  -> +8
+PK_st:  set x, 6                       ; +2  stuffed zero: drop it
+        jmp PJ                   [4]   ; +3  -> +8
+PK1:    jmp !x, abort                  ; +1  K -> K: one (a seventh one is a bit-stuff error)
+        in pins, 1                     ; +2  D+ = 1
+        sub x, 1                       ; +3
+        jmp !y, PK_end           [1]   ; +4  -> +6
+        jmp y--, PK              [1]   ; +6  -> +8
+PJ:     jmp pin, PJ0                   ; +0
+        jmp !x, abort                  ; +1  J -> J: one
+        mov z, ~pins                   ; +2
+        in z, 1                        ; +3  ~D+ = 1
+        sub x, 1                       ; +4
+        jmp !y, PJ_end                 ; +5  -> +6
+        jmp y--, PJ              [1]   ; +6  -> +8
+PJ0:    jmp !x, PJ_st                  ; +1  J -> K: zero
+        in null, 1                     ; +2
+        set x, 6                       ; +3
+        jmp !y, PK_end           [1]   ; +4  -> +6
+        jmp y--, PK              [1]   ; +6  -> +8
+PJ_st:  set x, 6                       ; +2
+        jmp PK                   [4]   ; +3  -> +8
+
+; ------------------------------------------------------------------------------------------------ RX: after the PID
+; Same bodies plus SE0 (end of packet) detection, CRC16 and a bit counter in Y. A bit with D+ low is J or SE0;
+; z = ~pins has bit 1 = ~D-, so (z & 2) != 0 means SE0. A one is shifted from D+ (K) or from ~D+ (J).
+PK_end: mov pins, ::isr                ; +6  PID -> v-pins (the PID is ISR[15:8])
+        set y, 4095                    ; +7
+DK:     jmp pin, DK1                   ; +0
+        mov z, ~pins                   ; +1  D+ low: J or SE0
+        tst z, 2                       ; +2
+        jmp nz, eop                    ; +3  D- low as well: SE0
+        jmp !x, DK_st                  ; +4  K -> J: zero
+        in null, 1 crc                 ; +5
+        set x, 6                       ; +6
+        jmp y--, DJ                    ; +7  -> +8
+DK_st:  set x, 6                       ; +5
+        jmp DJ                   [1]   ; +6  -> +8
+DK1:    jmp !x, abort                  ; +1  K -> K: one
+        in pins, 1 crc                 ; +2
+        sub x, 1                       ; +3
+        jmp y--, DK              [3]   ; +4  -> +8
+PJ_end: mov pins, ::isr                ; +6
+        set y, 4095                    ; +7
+DJ:     jmp pin, DJ0                   ; +0
+        mov z, ~pins                   ; +1
+        tst z, 2                       ; +2
+        jmp nz, eop                    ; +3
+        jmp !x, abort                  ; +4  J -> J: one
+        in z, 1 crc                    ; +5
+        sub x, 1                       ; +6
+        jmp y--, DJ                    ; +7  -> +8
+DJ0:    jmp !x, DJ_st                  ; +1  J -> K: zero
+        in null, 1 crc                 ; +2
+        set x, 6                       ; +3
+        jmp y--, DK              [3]   ; +4  -> +8
+DJ_st:  set x, 6                       ; +2
+        jmp DK                   [4]   ; +3  -> +8
+
+; ------------------------------------------------------------------------------------------------ RX: end of packet
+eop:    push                           ; the last (bits mod 15) bits
+        mov isr, y
+        shl isr, 4
+        jmp crcok, eop_ok
+        or isr, 1                      ; end-of-packet tag
+        jmp eop_push
+eop_ok: or isr, 3                      ; tag + CRC16 good
+eop_push:
+        push
+        mov z, ::pinshi                ; z[7:0] = PID
+        and z, 255
+        wait 1 pin 1                   ; D- high: J, the end of the EOP
+        cmp z, PID_IN
+        jmp z, on_in
+        cmp z, PID_DATA0
+        jmp z, on_data
+        cmp z, PID_DATA1
+        jmp z, on_data
+        jmp idle
+on_data:
+        jmp crcok, send_ack
+        jmp idle                       ; bad CRC: no reply, the host retries
+on_in:  jmp !osre, send_data
+        jmp send_nak
+abort:  push                           ; bit-stuff error: flush, report, wait for the EOP
+        mov isr, y
+        shl isr, 4
+        or isr, 5
+        push
+ab_w:   mov z, pins
+        and z, 3
+        jmp nz, ab_w
+        wait 1 pin 1
+        jmp idle
+
+; ------------------------------------------------------------------------------------------------ TX: preamble
+; Drive J (bus turnaround), then SYNC = KJKJKJKK. A subroutine: the caller puts its return address in X (free while
+; transmitting). tx_sync returns at t+8, t = the 7th SYNC symbol; the 8th symbol (K) lasts until t+16.
+send_ack:
+        set x, ack_pid
+        jmp tx_sync
+send_nak:
+        set x, nak_pid
+        jmp tx_sync
+send_data:
+        set x, data_pid
+tx_sync:
+        set pins, J
+        set pindirs, 3           [15]  ; with the decode: 2-3 bit times after the host's EOP
+        set pins, K              [7]
+        set pins, J              [7]
+        set pins, K              [7]
+        set pins, J              [7]
+        set pins, K              [7]
+        set pins, J              [7]
+        set pins, K              [6]   ; t
+        mov pc, x                      ; t+7 -> return at t+8
+
+; Handshakes: the NRZI-coded PID as straight-line symbols, starting at t+16.
+ack_pid:                               ; t+8; ACK 0xD2 = J J K J J K K K
+        nop                      [7]
+        set pins, J              [15]
+        set pins, K              [7]
+        set pins, J              [15]
+        set pins, K              [21]
+        jmp tx_se0               [1]
+nak_pid:                               ; NAK 0x5A = J J K K K J J K
+        nop                      [7]
+        set pins, J              [15]
+        set pins, K              [23]
+        set pins, J              [15]
+        set pins, K              [5]
+        jmp tx_se0               [1]
+
+; ------------------------------------------------------------------------------------------------ TX: DATA packet
+; PID from OSR[7:0] (the staged header), the byte count from OSR[15:8], data words by autopull, then ~CRC16.
+data_pid:                              ; t+8
+        set y, 7                       ; t+8
+        ld isr, 5                      ; t+9: the last SYNC bit was a one
+        mov crc, ~null           [2]   ; t+10 -> TPK at t+13: its first change (+3) is at t+16
+
+; TPK / TPJ: the line is K / J. A zero changes the level at +3, a one keeps it; after six ones a zero is stuffed.
+TPK:    out z, 1                       ; +0
+        jmp z--, TPK1                  ; +1
+        nop                            ; +2
+        set pins, J                    ; +3
+        ld isr, 6                      ; +4
+        jmp !y, TPJ_end                ; +5  -> +6
+        jmp y--, TPJ             [1]   ; +6  -> +8
+TPK1:   sub isr, 1                     ; +2
+        jmp z, TPK_st                  ; +3
+        jmp !y, TPK_end          [1]   ; +4  -> +6
+        jmp y--, TPK             [1]   ; +6  -> +8
+TPK_st: ld isr, 6                [6]   ; +4  -> +11
+        set pins, J                    ; +11 stuffed zero
+        jmp !y, TPJ_end          [1]   ; +12 -> +14
+        jmp y--, TPJ             [1]   ; +14 -> +16
+TPJ:    out z, 1
+        jmp z--, TPJ1
+        nop
+        set pins, K
+        ld isr, 6
+        jmp !y, TPK_end
+        jmp y--, TPK             [1]
+TPJ1:   sub isr, 1
+        jmp z, TPJ_st
+        jmp !y, TPJ_end          [1]
+        jmp y--, TPJ             [1]
+TPJ_st: ld isr, 6                [6]
+        set pins, K
+        jmp !y, TPK_end          [1]
+        jmp y--, TPK             [1]
+
+TPK_end: out y, 8                      ; +6  data bits - 1 (0: zero-length packet)
+        jmp !y, TZK                    ; +7
+TDK:    out z, 1 crc
+        jmp z--, TDK1
+        nop
+        set pins, J
+        ld isr, 6
+        jmp !y, TDJ_end
+        jmp y--, TDJ             [1]
+TDK1:   sub isr, 1
+        jmp z, TDK_st
+        jmp !y, TDK_end          [1]
+        jmp y--, TDK             [1]
+TDK_st: ld isr, 6                [6]
+        set pins, J
+        jmp !y, TDJ_end          [1]
+        jmp y--, TDJ             [1]
+TPJ_end: out y, 8
+        jmp !y, TZJ
+TDJ:    out z, 1 crc
+        jmp z--, TDJ1
+        nop
+        set pins, K
+        ld isr, 6
+        jmp !y, TDK_end
+        jmp y--, TDK             [1]
+TDJ1:   sub isr, 1
+        jmp z, TDJ_st
+        jmp !y, TDJ_end          [1]
+        jmp y--, TDJ             [1]
+TDJ_st: ld isr, 6                [6]
+        set pins, K
+        jmp !y, TDK_end          [1]
+        jmp y--, TDK             [1]
+
+TDK_end: mov osr, ~crc                 ; +6  the complemented CRC16, sent LSB first
+        set y, 15                      ; +7
+TCK:    out z, 1
+        jmp z--, TCK1
+        nop
+        set pins, J
+        ld isr, 6
+        jmp !y, tx_end
+        jmp y--, TCJ             [1]
+TCK1:   sub isr, 1
+        jmp z, TCK_st
+        jmp !y, tx_end           [1]
+        jmp y--, TCK             [1]
+TCK_st: ld isr, 6                [6]
+        set pins, J
+        jmp !y, tx_end           [1]
+        jmp y--, TCJ             [1]
+TDJ_end: mov osr, ~crc
+        set y, 15
+TCJ:    out z, 1
+        jmp z--, TCJ1
+        nop
+        set pins, K
+        ld isr, 6
+        jmp !y, tx_end
+        jmp y--, TCK             [1]
+TCJ1:   sub isr, 1
+        jmp z, TCJ_st
+        jmp !y, tx_end           [1]
+        jmp y--, TCJ             [1]
+TCJ_st: ld isr, 6                [6]
+        set pins, K
+        jmp !y, tx_end           [1]
+        jmp y--, TCK             [1]
+
+tx_end: nop                      [4]   ; +6  -> +11
+tx_se0: set pins, SE0            [15]  ; +11: EOP, two bit times of SE0 ...
+tx_j:   set pins, J              [7]   ; ... and one of J
+        set pindirs, 0                 ; release the bus
+        jmp idle
+
+; zero-length packet: CRC16 of nothing is 0x0000, sixteen zeros = sixteen changes
+TZK:    set y, 7                 [2]   ; +0
+TZK_l:  set pins, J              [7]   ; +3
+        set pins, K              [6]   ; +11
+        jmp y--, TZK_l                 ; +18 -> +19 = the next +3
+        set pins, SE0            [14]  ; +19: EOP one bit after the last change
+        jmp tx_j                       ; +34 -> +35
+TZJ:    set y, 7                 [2]
+TZJ_l:  set pins, K              [7]
+        set pins, J              [6]
+        jmp y--, TZJ_l
+        set pins, SE0            [14]
+        jmp tx_j

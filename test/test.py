@@ -17,6 +17,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(HERE, "..", "tools"))
 import pwasm  # noqa: E402
 import pwhost  # noqa: E402
+import pwusb  # noqa: E402
+import pweth10  # noqa: E402
 
 PROG_DIR = os.path.join(HERE, "..", "programs")
 HALF = 8                     # host SCK half period in clocks (SCK = clk / 16)
@@ -49,6 +51,9 @@ class Board:
         self.host_ui = 0x80          # CS_n high, SCK low
         self.peer_ui = 0x1F          # protocol inputs idle high
         self.peer_low = 0x00         # peers pulling uio lines low (open drain)
+        self.peer_high = 0x00        # peers driving uio lines high (push-pull)
+        self.pull = 0xFF             # level of an undriven uio line (pull-ups; a 0 bit is a pull-down)
+        self.half = HALF             # host SCK half period in clocks
         self.line = 0xFF
         self.peers = []
         self.cycle = 0
@@ -75,7 +80,7 @@ class Board:
             for p in self.peers:
                 p(self, uo)
             oe, out = u(dut.uio_oe), u(dut.uio_out)
-            self.line = ~((oe & ~out) | self.peer_low) & 0xFF
+            self.line = (self.pull | (oe & out) | self.peer_high) & ~((oe & ~out) | self.peer_low) & 0xFF
             dut.uio_in.value = self.line
             dut.ui_in.value = (self.host_ui & 0xE0) | (self.peer_ui & 0x1F)
 
@@ -83,23 +88,24 @@ class Board:
     async def xfer(self, tx):
         clk = self.dut.clk
         rx = bytearray()
+        half = self.half
         self.host_ui = 0x80
-        await ClockCycles(clk, HALF)
+        await ClockCycles(clk, half)
         self.host_ui = 0x00
-        await ClockCycles(clk, HALF)
+        await ClockCycles(clk, half)
         for b in tx:
             r = 0
             for k in range(7, -1, -1):
                 self.host_ui = ((b >> k) & 1) << 5
-                await ClockCycles(clk, HALF)
+                await ClockCycles(clk, half)
                 r = (r << 1) | ((u(self.dut.uo_out) >> 7) & 1)
                 self.host_ui |= 0x40
-                await ClockCycles(clk, HALF)
+                await ClockCycles(clk, half)
             rx.append(r)
         self.host_ui = 0x00
-        await ClockCycles(clk, HALF)
+        await ClockCycles(clk, half)
         self.host_ui = 0x80
-        await ClockCycles(clk, 2 * HALF)
+        await ClockCycles(clk, 2 * half)
         return bytes(rx)
 
     async def write(self, addr, words, inc=True):
@@ -124,6 +130,9 @@ class Board:
         if "pin_mask" in g:
             v = (await self.read(G("pinout")))[0]
             await self.write(G("pinout"), [(v & ~g["pin_mask"]) | g["pin_val"]])
+        if "dir_mask" in g:
+            v = (await self.read(G("pinoe")))[0]
+            await self.write(G("pinoe"), [(v & ~g["dir_mask"]) | g["dir_val"]])
         if start:
             await self.write(A(sm, "ctrl"), [0x1])
 
@@ -246,6 +255,115 @@ class I2cTarget:
         self.sda_low, self.bit = not (self.cur >> 7), 1
 
 
+class UsbHost:
+    """Host end of a USB low-speed port on D+ = uio0, D- = uio1, written from the USB 1.1 specification: SYNC, NRZI,
+    bit stuffing, CRC5 / CRC16, EOP. Drives the bus push-pull only while it transmits (otherwise the device's pull-up
+    on D- and the host's pull-down on D+ hold J). Device packets are decoded with an edge-resynchronised receiver;
+    the turnaround (bit times from the end of our EOP to the device's first SYNC edge) is recorded."""
+    J, K, SE0 = 0, 1, 2
+
+    def __init__(self, period):
+        self.period = period
+        self.queue, self.sym, self.busy, self.t0 = [], [], False, 0
+        self.eop_end, self.free_at = -10 ** 9, 0
+        self.rx, self.rbusy, self.ref, self.nextk, self.rsyms, self.prev, self.start = [], False, 0, 0, [], 0, 0
+
+    @staticmethod
+    def crc16(data):
+        crc = 0xFFFF
+        for b in data:
+            for k in range(8):
+                crc = (crc >> 1) ^ (0xA001 if (crc ^ (b >> k)) & 1 else 0)
+        return ~crc & 0xFFFF
+
+    @staticmethod
+    def crc5(v):
+        crc = 0x1F
+        for k in range(11):
+            crc = (crc >> 1) ^ (0x14 if (crc ^ (v >> k)) & 1 else 0)
+        return ~crc & 0x1F
+
+    def token(self, pid, addr, endp):
+        v = addr | (endp << 7)
+        f = v | (self.crc5(v) << 11)
+        return bytes([pid, f & 0xFF, f >> 8])
+
+    def data(self, pid, payload):
+        c = self.crc16(payload)
+        return bytes([pid]) + bytes(payload) + bytes([c & 0xFF, c >> 8])
+
+    def send(self, packet, gap=4):
+        self.queue.append((gap, bytes(packet)))
+
+    def symbols(self, packet):
+        bits = [0] * 7 + [1] + [(b >> k) & 1 for b in packet for k in range(8)]
+        out, ones, lv = [], 0, self.J
+        for b in bits:
+            for bb in ([b, 0] if b and ones == 5 else [b]):
+                if not bb:
+                    lv = self.K if lv == self.J else self.J
+                out.append(lv)
+            ones = 0 if (not b or ones == 5) else ones + 1
+        return out + [self.SE0, self.SE0, self.J]
+
+    def decode(self, syms):
+        lv, ones, bits = self.J, 0, []
+        for s in syms:
+            if s == self.SE0:
+                break
+            b = int(s == lv)
+            lv = s
+            if ones == 6:
+                if b:
+                    return None
+                ones = 0
+                continue
+            bits.append(b)
+            ones = ones + 1 if b else 0
+        if bits[:8] != [0] * 7 + [1] or (len(bits) - 8) % 8:
+            return None
+        d = bits[8:]
+        return bytes(sum(d[8 * i + j] << j for j in range(8)) for i in range(len(d) // 8))
+
+    def _drive(self, b, s):
+        b.peer_low &= ~0x03
+        b.peer_high &= ~0x03
+        if s is not None:
+            dp, dm = int(s == self.K), int(s == self.J)
+            b.peer_high |= dp | (dm << 1)
+            b.peer_low |= (1 - dp) | ((1 - dm) << 1)
+
+    def __call__(self, b, uo):
+        c = b.cycle
+        if self.busy:
+            k = int((c - self.t0) / self.period)
+            if k < len(self.sym):
+                self._drive(b, self.sym[k])
+            else:
+                self._drive(b, None)
+                self.busy, self.free_at = False, c
+                self.eop_end = self.t0 + round((len(self.sym) - 1) * self.period)
+            return
+        dp, dm = b.line & 1, (b.line >> 1) & 1
+        lv = self.K if dp and not dm else self.J if dm and not dp else self.SE0 if not dp and not dm else 3
+        if not self.rbusy:
+            if lv == self.K:
+                self.rbusy, self.ref, self.nextk, self.rsyms, self.prev, self.start = True, c, 0, [], lv, c
+            elif self.queue and c - self.free_at >= self.queue[0][0] * self.period:
+                _, pkt = self.queue.pop(0)
+                self.sym, self.t0, self.busy = self.symbols(pkt), c, True
+                self._drive(b, self.sym[0])
+            return
+        if lv != self.prev:
+            self.ref, self.nextk, self.prev = c, 0, lv
+        if c == self.ref + round(self.period / 2 + self.nextk * self.period):
+            self.rsyms.append(lv)
+            self.nextk += 1
+            if len(self.rsyms) >= 2 and self.rsyms[-2] == self.SE0 and lv == self.J:
+                self.rx.append((self.decode(self.rsyms), (self.start - self.eop_end) / self.period))
+                self.rbusy, self.free_at = False, c
+
+
 # ------------------------------------------------------------------------------------------- tests
 @cocotb.test()
 async def test_host_interface(dut):
@@ -349,3 +467,132 @@ async def test_crc32(dut):
     await ClockCycles(dut.clk, 60 * TS)
     crc = (await b.read(pwhost.sm_addr(3, "crc")))[0] ^ 0xFFFFFFFF
     assert crc == zlib.crc32(bytes(msg)), hex(crc)
+
+
+@cocotb.test()
+async def test_usb_ls(dut):
+    """USB low-speed device (programs/usb_ls_dev.pws): SETUP + DATA0 -> ACK, then IN -> staged DATA1 -> host ACK.
+    8 ticks per bit (32 clocks); the host SPI runs at clk/8 to drain the RX FIFO in real time."""
+    b = Board(dut)
+    b.half = 4
+    b.pull = 0xFE                                  # D+ pull-down at the host, D- pull-up at the device
+    await b.start()
+    await b.load(program("usb_ls_dev"), 0)
+    h = UsbHost(8 * TS)
+    b.peers.append(h)
+    parser, pkts = pwusb.RxParser(), []
+
+    async def drain(ndev, max_rounds=300):
+        for _ in range(max_rounds):
+            _, rx = await b.fstat(0)
+            if rx:
+                pkts.extend(parser.feed(await b.pop(0, rx)))
+            elif not h.busy and not h.rbusy and not h.queue and len(h.rx) >= ndev and b.cycle - h.free_at > 40 * 8 * TS:
+                return
+            await ClockCycles(dut.clk, 40)
+
+    req = bytes([0x80, 0x06, 0x00, 0x01, 0x00, 0x00, 0x12, 0x00])
+    h.send(h.token(pwusb.PID_SETUP, 0, 0))
+    h.send(h.data(pwusb.PID_DATA0, req), gap=3)
+    await drain(1)
+    assert h.rx[0][0] == bytes([pwusb.PID_ACK]), h.rx
+    assert 2 <= h.rx[0][1] <= 7.5, h.rx
+    assert [p["bytes"] for p in pkts] == [h.token(pwusb.PID_SETUP, 0, 0), h.data(pwusb.PID_DATA0, req)], pkts
+    assert pkts[1]["crc_ok"]
+
+    payload = bytes([0x12, 0x01, 0x10, 0x01, 0xFF, 0xFF, 0xFF, 0x08])   # with bit stuffing
+    header, words = pwusb.in_reply_words(pwusb.PID_DATA1, payload)
+    await b.push(0, [header])
+    for _ in range(50):
+        if (await b.fstat(0))[0] == 0:
+            break
+    await b.push(0, words)
+    h.send(h.token(pwusb.PID_IN, 0, 0))
+    await drain(2)
+    assert h.rx[1][0] == h.data(pwusb.PID_DATA1, payload), h.rx
+    assert 2 <= h.rx[1][1] <= 7.5, h.rx
+    h.send(bytes([pwusb.PID_ACK]))
+    await drain(2)
+    assert [p["bytes"] for p in pkts[2:]] == [h.token(pwusb.PID_IN, 0, 0), bytes([pwusb.PID_ACK])], pkts
+
+
+@cocotb.test()
+async def test_eth10_link_pulses(dut):
+    """10BASE-T link pulses: eth10_flp_tx on SM0 (uo0) looped back into eth10_flp_rx on SM1 (ui0), with every
+    interval scaled down 16x (the nominal 16 ms burst interval is 800k clocks, too long for RTL simulation; the
+    golden model runs nominal timing). NLPs while the TX FIFO is empty, then a link code word."""
+    b = Board(dut)
+    await b.start()
+    pulses = []
+
+    def loop(bd, uo):                                  # uo0 -> ui0, and record pulse start cycles
+        v = uo & 1
+        if v and not bd.peer_ui & 1:
+            pulses.append(bd.cycle)
+        bd.peer_ui = (bd.peer_ui & ~0x01) | v
+
+    b.peer_ui &= ~0x01
+    b.peers.append(loop)
+    await b.load(program("eth10_flp_rx", DWIN=73, CWIN=49, DCWIN=73), 1)
+    await b.load(program("eth10_flp_tx", HALF1=45, HALF2=44, GAP=0, GAPN=400), 0)
+    got = []
+    word = pweth10.code_word(pweth10.T10 | pweth10.T10FD)
+    pushed = False
+    for _ in range(60):
+        await ClockCycles(dut.clk, 1000)
+        _, rx = await b.fstat(1)
+        if rx:
+            got += await b.pop(1, rx)
+        if not pushed and len(got) >= 2:
+            await b.push(0, [word])
+            pushed = True
+        if got.count(word) >= 2:
+            break
+    assert got[:2] == [0, 0], got
+    k = got.index(word)
+    assert all(w == 0 for w in got[:k]) and got[k:k + 2] == [word, word], got
+    period = [t1 - t0 for t0, t1 in zip(pulses, pulses[1:]) if t1 - t0 < 1000]
+    assert period and set(period) <= {49 * TS, 98 * TS}, sorted(set(period))   # clock -> data, clock -> clock
+
+
+@cocotb.test()
+async def test_lane_eth10_loopback(dut):
+    """Fast serial lane, 10BASE-T settings (Manchester, 2 clocks per half-bit: 10 Mb/s at a 40 MHz clock): a frame
+    from SM2's program quarter goes out on TD+/TD- (uo0/uo1) with the FCS appended, is looped back into RD (ui0),
+    and the receiver writes it into SM3's quarter with the FCS checked. Also checks the waveform on uo0/uo1."""
+    import random
+    import zlib
+    b = Board(dut)
+    await b.start()
+    trace = []
+
+    def loop(bd, uo):
+        bd.peer_ui = (bd.peer_ui & ~0x01) | (uo & 1)
+        trace.append(uo & 3)
+
+    b.peer_ui &= ~0x01
+    b.peers.append(loop)
+    mode = 0x2 | (1 << 4) | (4 << 5) | (8 << 8) | (1 << 16) | (6 << 24)
+    await b.write(0x488, [mode, 8 | (9 << 5) | (1 << 10) | (16 << 16)])
+    await b.write(0x48C, [0xD5550000, 0xFFFF0000, 0x1 | (6 << 2) | (7 << 16)])
+    rnd = random.Random(3)
+    frame = bytes(rnd.randrange(256) for _ in range(60))
+    pk = bytes([0x55] * 7 + [0xD5]) + frame
+    pk4 = pk + bytes(-len(pk) % 4)
+    await b.write(0x200, [int.from_bytes(pk4[i:i + 4], "little") for i in range(0, len(pk4), 4)])
+    await b.write(0x48B, [(1 << 31) | (0x400 << 16) | 0x300])
+    await b.write(0x48A, [(1 << 31) | (0x200 << 16) | len(pk)])
+    for _ in range(40):
+        await ClockCycles(dut.clk, 500)
+        st = (await b.read(0x48F))[0]
+        if st & 0x08:
+            break
+    nbits = st >> 16
+    fcs = zlib.crc32(frame).to_bytes(4, "little")
+    assert st & 0x3D == 0x18, hex(st)                  # done, CRC good, no overflow; TX idle
+    assert nbits == 8 * (len(frame) + 4), nbits
+    words = await b.read(0x300, (nbits + 31) // 32)
+    got = b"".join(w.to_bytes(4, "little") for w in words)[:nbits // 8]
+    assert got == frame + fcs, got.hex()
+    act = [v for v in trace if v]                      # TD- = !TD+ throughout the frame, then TP_IDL (TD+ high)
+    assert set(act) <= {1, 2}, set(act)

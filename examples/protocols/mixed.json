@@ -1,0 +1,10 @@
+{
+  "clock_hz": 50000000,
+  "channels": [
+    {"name": "console", "protocol": "uart_tx", "pins": {"tx": "uo0"}, "baud": 115200},
+    {"name": "gps",     "protocol": "uart_rx", "pins": {"rx": "ui0"}, "baud": 9600, "data_bits": 7, "parity": "even"},
+    {"name": "flash",   "protocol": "spi_ctrl", "pins": {"sck": "uo1", "mosi": "uo2", "miso": "ui1", "cs": "uo3"},
+     "sck_hz": 1000000, "mode": 0, "bits": 8},
+    {"name": "sensor",  "protocol": "i2c_ctrl", "pins": {"sda": "uio0", "scl": "uio1"}, "scl_hz": 100000}
+  ]
+}

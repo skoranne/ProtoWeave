@@ -1,7 +1,7 @@
 ; SPI controller, any mode (-D CPOL=0|1 -D CPHA=0|1), MSB first, 8-bit frames, chip select per transaction.
 ; TX FIFO protocol: one header word N-1 (number of bytes minus one), then N data bytes (low 8 bits).
 ; Every byte received on MISO is pushed to the RX FIFO (low 8 bits). 4 ticks per SCK period:
-;   f_SCK = f_clk / (4 * clkdiv); clkdiv >= 2 because the inputs pass a 2-flop synchroniser.
+;   f_SCK = f_clk / (16 * clkdiv) (an SM tick is 4 * clkdiv clocks); clkdiv >= 2 because the inputs pass a 2-flop synchroniser.
 .program spi_ctrl
 .define CPOL 0
 .define CPHA 0

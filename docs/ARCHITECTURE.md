@@ -43,7 +43,50 @@
   same clock, so SMs started together stay in step.
 - Program memory is only accessible from the host while its SM is stopped (the host borrows the stopped SM's
   fetch slot).
+- **Duplicated instruction register.** `ir` drives the whole decode and operand logic, so its bits have the largest
+  fan-out in the design; after the fast lane was added, the buffer chains on `ir[0]` were the only failing paths.
+  A second copy, `irb`, is stored inverted (synthesis cannot merge it with `ir`) and feeds the operand field of IN,
+  OUT, MOV and ALU. See `tools/timing/README.md` for the timing prediction that found and checked this.
 - Datapath: 16-bit X/Y/Z/ISR/OSR and FIFOs (4 x 16 bit per direction), 32-bit CRC and TIME.
+- **Fast serial lane** (next section): a bit-level transmitter and receiver at the full clock rate, beside the ring.
+
+## Fast serial lane
+
+The state machines step at clk/4, which caps them at a few Mb/s. The lane covers faster lines, keeping everything
+protocol-specific in registers:
+
+```
+ SRAM quarter of a stopped SM (256 words)        pins (any of uio/uo for TX, any of uio/ui for RX)
+   | 1 word / 32 bits, in that SM's idle fetch slot   ^ P, N = !P (+ output enables)      | rising + falling edge
+   v                                                  |                                    v   samples
+ TX: word -> bits (LSB first) -> CRC, stuffing -> NRZ / NRZI / Manchester -> end-of-packet line states
+ RX: half-clock edge detector -> clock recovery -> NRZ / NRZI / Manchester decode -> unstuff -> sync match
+     -> CRC check -> 32-bit words -> SRAM quarter
+```
+
+- **Buffers.** Frames live in the program SRAM: any quarter whose SM is stopped is a 256-word (1 KB) buffer, and a
+  frame may run on into the next stopped quarter. The lane uses that quarter's fetch slot (one SRAM access every 4
+  clocks; a 10 Mb/s line needs one every 128). The host reads and writes the buffers through the IMEM addresses, as
+  it loads programs. A typical split: SM0/SM1 run protocol programs, SM2's quarter is the TX buffer, SM3's the RX
+  buffer.
+- **Line codes.** NRZ, NRZI (a 0 toggles the line), Manchester (802.3: a 1 is low then high). Unit period 1-256
+  clocks (a Manchester half-bit, otherwise a bit), optional inversion, bit stuffing after six 1s (USB), and a CRC
+  (reflected, any polynomial of up to 32 bits) generated on transmit and checked on receive (residue compare), with
+  a number of leading bytes left out.
+- **Receive timing.** `project.v` samples the inputs on the falling clock edge too, so the receiver sees two samples
+  per clock (80 M samples/s at 40 MHz). Manchester uses a first-order clock recovery loop: each accepted mid-bit edge
+  moves the predicted next edge by half its timing error. NRZ / NRZI restart the bit phase at every edge and sample
+  at a programmable point. The frame starts when the decoded bit history matches a 32-bit sync word under a mask
+  (e.g. the 0x55 0xD5 end of an Ethernet preamble), and ends after a programmable time without edges or on SE0 (two
+  pins low).
+- **Transmit end.** Two programmable line states with durations (TP_IDL for 10BASE-T; SE0 then J for USB), then the
+  lane releases the pins to the state machines, which can share them: on 10BASE-T an SM sends link pulses on the same
+  pair between frames.
+- **Control.** From the host (registers below) or from a state machine: `mov lcmd, x` starts a transmit or arms the
+  receiver, `mov x, lstat` / `mov x, llen` read the status and the received length. `programs/eth10_rxq.pws` is a
+  receive queue built this way.
+- **10BASE-T** (40 MHz clock): Manchester, half-bit 2 clocks, exact 50 ns transmit edges; the receiver decodes
+  frames with +-10 ns random jitter on every edge and +-100 ppm rate error (golden-model tests).
 
 ## Host protocol
 
@@ -62,7 +105,7 @@ SPI mode 0, MSB first, SCK <= clk/16, CS_n low for the whole frame. Word address
 |---|---|
 | `0x000-0x3FF` | IMEM: `sm << 8 \| index` (SM0-SM3) |
 | `0x400 + 16*sm + r` | SM registers |
-| `0x480 + r` | global registers |
+| `0x480 + r` | global registers (r = 0-7), fast lane (r = 8-18) |
 
 SM registers:
 
@@ -94,7 +137,21 @@ Globals:
 | 4 | TIME | free-running clock counter |
 | 5 | ID | `0x4A585057` "JXPW" |
 | 6 | SMEN | [3:0] enable mask (start SMs together), [11:8] divider phase reset |
-| 7 | VERSION | `0x00040100` |
+| 7 | VERSION | `0x00040200` |
+
+Fast lane:
+
+| r | addr | name | fields |
+|---|---|---|---|
+| 8 | 0x488 | LMODE | [1:0] code (0 NRZ, 1 NRZI, 2 Manchester), [2] invert, [3] bit stuffing, [4] TX appends CRC, [7:5] CRC bytes (0 = 4), [11:8] TX bytes before the CRC starts, [15:12] RX bytes after sync before the CRC starts, [23:16] unit period - 1 (clocks), [31:24] RX timing in half-clocks: Manchester, earliest next mid-bit edge after the predicted one; NRZ / NRZI, sample point after an edge |
+| 9 | 0x489 | LPINS | [4:0] TX P pin, [9:5] TX N pin, [10] drive N = !P, [11] drive output enables, [20:16] RX pin, [28:24] second RX pin, [29] end of packet on SE0 (both RX pins low) |
+| 10 | 0x48A | LTX | write: [11:0] bytes, [25:16] start word, [31] start (the start word is kept for `lcmd`); read: [9:0] next word, [25:16] start word |
+| 11 | 0x48B | LRX | write: [9:0] start word, [26:16] end word (exclusive), [31] arm; read: [9:0] next word, [26:16] end |
+| 12 | 0x48C | LSYNC | sync word: the newest decoded bit is bit 31 |
+| 13 | 0x48D | LSMASK | sync mask |
+| 14 | 0x48E | LEOP | [1:0] TX end state 1 (bit 0 P, bit 1 N), [7:2] its units, [9:8] state 2, [15:10] its units; [31:16] RX end after this many clocks without an edge |
+| 15 | 0x48F | LSTAT | read: [0] TX busy, [1] RX armed, [2] in a frame, [3] frame done, [4] CRC good, [5] overflow, [6] stuffing error, [31:16] frame bits after the sync word; write: [31] abort TX, [30] disarm RX |
+| 16-18 | 0x490-0x492 | LCRCPOLY, LCRCINIT, LCRCCHK | CRC (reset: Ethernet 0xEDB88320, 0xFFFFFFFF, residue 0xDEBB20E3) |
 
 ## Why a barrel
 

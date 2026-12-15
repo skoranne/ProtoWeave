@@ -23,9 +23,17 @@ module tt_um_jxls_protoweave (
   wire        mwe;
   wire [15:0] maddr;
 
+  // Falling-edge sample of the inputs for the fast serial lane's receiver, which works in half-clock steps (two
+  // samples per clock: 80 M samples/s at 40 MHz). The core synchronises it with two rising-edge stages, in step with
+  // the rising-edge synchroniser of the same pins.
+  reg [15:0] ein;
+  always @(negedge clk or negedge rst_n)
+    if (!rst_n) ein <= 16'd0;
+    else        ein <= {ui_in, uio_in};
+
   pw_core core (
       .clk(clk), .rst_n(rst_n),
-      .ui(ui_in), .uio(uio_in), .m(m),
+      .ui(ui_in), .uio(uio_in), .m(m), .ein(ein),
       .uo(uo_out), .uio_out(uio_out), .uio_oe(uio_oe),
       .mwe(mwe), .maddr(maddr), .mdin(mdin)
   );

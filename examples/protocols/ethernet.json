@@ -1,0 +1,6 @@
+{
+  "clock_hz": 40000000,
+  "channels": [
+    {"name": "eth", "protocol": "eth10", "pins": {"td_p": "uo0", "td_n": "uo1", "rd": "ui0"}, "rx_queue": true}
+  ]
+}

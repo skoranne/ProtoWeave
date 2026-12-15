@@ -1,0 +1,46 @@
+; 10BASE-T link pulses and auto-negotiation, receive side (IEEE 802.3 clauses 14 and 28).
+;   RD = ui0: a comparator on the receive pair (through the magnetics), high during a positive link pulse.
+; RX FIFO: the 16-bit link code word of every FLP burst received (D0 = bit 0), or 0 for a normal link pulse (NLP).
+; The FIFO is never allowed to stall the SM (push noblock): a host that is not reading loses words, not sync.
+; The decoder times the gaps with WAIT ... TIMEOUT, which counts Y down once per tick while it waits:
+;   after a clock pulse, a pulse within DWIN is a data pulse (a 1; nominal 62.5 us), otherwise the bit is 0;
+;   the next clock pulse must follow within a further window, or the burst is over (a lone pulse is an NLP).
+; Timing from the chip clock MHZ (ticks = MHZ / 4 per microsecond): `pwasm.py -D MHZ=40` for the fast lane's
+; 10BASE-T clock.
+.program eth10_flp_rx
+.define RD ui0
+.define MHZ 50
+.define DWIN (938*MHZ)//40       ; 93.8 us after a clock pulse: halfway between a data pulse and the next clock
+.define CWIN (625*MHZ)//40       ; 62.5 us more for the clock (nominal 125 us, +-14 us, after the last one)
+.define DCWIN (938*MHZ)//40       ; data pulse -> clock (nominal 62.5 us)
+.clkdiv 1
+.in RD
+.shift in=right
+.wrap_target
+start:  wait 1 pin 0                ; an NLP, or clock pulse 1 of a burst
+        wait 0 pin 0
+        set x, 15                   ; 16 bits
+        set z, 1                    ; the 1 that `in z, 1` shifts
+        mov isr, null
+bit:    set y, DWIN
+        wait 1 pin 0 timeout        ; a pulse before the window closes?
+        jmp c, zero
+        wait 0 pin 0                ; yes: a data pulse, the bit is 1
+        in z, 1
+        set y, DCWIN
+        wait 1 pin 0 timeout        ; then the clock pulse
+        jmp c, start                ; none: a broken burst, drop it
+        jmp next
+zero:   in null, 1                  ; no data pulse: the bit is 0
+        set y, CWIN
+        wait 1 pin 0 timeout        ; the clock pulse
+        jmp c, lone
+next:   wait 0 pin 0
+        jmp x--, bit
+        push noblock                ; 16 bits and 17 clock pulses: a link code word
+        jmp start
+lone:   cmp x, 15                   ; nothing after the first pulse: an NLP
+        jmp nz, start               ; (a burst that stopped half way is dropped)
+        mov isr, null
+        push noblock                ; report the NLP as 0
+.wrap

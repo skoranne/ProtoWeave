@@ -1,9 +1,9 @@
-; UART receiver, 8N1, LSB first, 8 ticks per bit (clkdiv = f_clk / (8 * baud)).
+; UART receiver, 8N1, LSB first, 8 ticks per bit (clkdiv = f_clk / (32 * baud): an SM tick is 4 * clkdiv clocks).
 ; Each received byte is pushed to the RX FIFO in bits [15:8] (ISR shifts right). Framing errors (stop bit low)
 ; set virtual pin v0 (pin 24) and the byte is dropped.
 .program uart_rx
 .define RX ui0
-.clkdiv 54.25
+.clkdiv 13.5625
 .in RX
 .jmp_pin RX
 .shift in=right

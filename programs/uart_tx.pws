@@ -1,9 +1,9 @@
 ; UART transmitter, 8N1, LSB first. 8 state-machine ticks per bit:
-;   clkdiv = f_clk / (8 * baud)       e.g. 50 MHz, 115200 baud -> 54.25
+;   an SM tick is 4 * clkdiv clocks (barrel): clkdiv = f_clk / (32 * baud)   e.g. 50 MHz, 115200 baud -> 13.5625
 ; Host pushes one byte per FIFO word. TX idles high.
 .program uart_tx
 .define TX uo0
-.clkdiv 54.25
+.clkdiv 13.5625
 .sideset TX 1
 .out TX 1
 .init_pins 1<<8 1<<8          ; TX high before the SM starts

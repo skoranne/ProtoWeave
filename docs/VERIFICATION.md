@@ -15,7 +15,14 @@ independently of the design:
 
 - a UART receiver (centre sampling, parity check) and transmitter (programmable baud, so it can be mismatched);
 - an SPI target in all four modes;
-- an I2C EEPROM-style target (open drain, ACK/NACK, repeated START, programmable clock stretching).
+- an I2C EEPROM-style target (open drain, ACK/NACK, repeated START, programmable clock stretching);
+- a USB 1.1 low-speed host port (SYNC, NRZI, bit stuffing, CRC5/CRC16, EOP; edge-resynchronised receiver that
+  measures the device's turnaround and edge timing; programmable bit rate);
+- an IEEE 802.3 link partner (clause 14 NLPs, clause 28 FLP bursts with adjustable timing, its own arbitration) and a
+  pulse monitor that checks every interval against the 802.3 tolerances;
+- a 10BASE-T transmitter (Manchester in real time: bit-rate offset, random per-edge jitter, random phase against the
+  chip clock, TP_IDL; it also gives the falling-edge sample) and receiver (checks TD- = !TD+, exact half-bit timing,
+  Manchester validity, TP_IDL >= 250 ns, and decodes the frame), with an independent CRC-32 / FCS.
 
 The peers also count bus contention.
 
@@ -30,16 +37,43 @@ The peers also count bus contention.
 | two protocols concurrently + live reprogramming | UART TX + SPI at once; SM0 is reloaded as a UART receiver while SPI keeps running; then SM1 is reloaded as an I2C controller while the UART keeps receiving |
 | UART 8E1 / 8O1 | ALU parity instruction, receiver checks the parity bit |
 | CRC-32 engine | CRC-32 of "123456789" = 0xCBF43926; residue 0xDEBB20E3 and `jmp crcok` after appending the CRC |
+| USB low-speed device (`usb_ls_dev`, 6 testsets) | IN -> staged DATA1 with bit stuffing and host ACK; IN -> NAK; odd-length and zero-length replies; SETUP + DATA0 -> ACK with the RX FIFO drained over SPI (clk/8); corrupted DATA0 -> no handshake; host bit rate +-0.25 %; turnaround 2-7.5 bit times, edge jitter 0, no contention |
 
-Result: **72 / 72 pass** (`julia --project=<JuliaXLS> jx/test_protocols.jl`).
+| 10BASE-T link pulses (`eth10_flp_tx` / `eth10_flp_rx`, 4 testsets) | NLPs, then repeating FLP bursts, all intervals and the burst length within 802.3 limits; RX of NLP and code words at nominal timing and at the four clock/data timing corners with 80 and 100 ns pulses; a cut-short burst dropped; full auto-negotiation with an 802.3 partner (both sides complete, 10BASE-T full duplex), then NLPs |
+
+| fast serial lane, 10BASE-T at 40 MHz (5 testsets) | TX: preamble + frame + generated FCS + TP_IDL, decoded by the 802.3 receiver model, while an SM sends NLPs on the same pins; RX: 64 / 300 / 1000-byte frames at +-100 ppm with +-10 ns random jitter per edge, data and FCS check; bad FCS flagged; oversized frame truncated with the overflow flag; the `eth10_rxq` SM re-arming the lane for three frames; NRZI + bit stuffing + CRC16 (USB full-speed framing) loopback |
+
+Result: **130 / 130 pass** (`julia --project=<JuliaXLS> jx/test_protocols.jl`).
+
+### Protocol compiler: `jx/test_compiler.jl`
+
+Every generator of the protocol compiler ([PROTOCOL_COMPILER.md](PROTOCOL_COMPILER.md)) is compiled from a spec,
+loaded into the golden model through the host SPI port (the image's own register writes) and run against an
+independent peer (`jx/peers_generic.jl`, `jx/peers.jl`) or its partner protocol on another SM:
+
+| testset | what is checked |
+|---|---|
+| spec formats, checks | JSON and Markdown table give identical images; host-port pins, impossible rates, unknown protocols, SM exhaustion, the Ethernet clock and shared pins are reported |
+| UART TX (6) | 8N1, 7E1, 9O2 MSB first, 8N1 inverted, 5 bits mark parity, 16E1 MSB first inverted: every frame decoded by the peer, parity and stop bits correct |
+| UART RX (5) | the same family at -1.5 % to +1.5 % rate error; a corrupted parity bit is reported, a framing error drops the frame and sets the sticky flag |
+| SPI (5) | modes 0-3, 5/8/12/16 bits, MSB and LSB first, CS active low and high: both directions |
+| I2C, USB LS, 10BASE-T, USB FS | compiled images equal the hand-written programs and lane values; I2C write / read back; Ethernet frames sent and received; USB full-speed framing loopback |
+| CAN (6) | chip -> node with ACK and without; node -> chip at 0 and +-4000 ppm (resynchronisation); arbitration lost to a lower identifier, winner decoded by the chip; the chip's receiver hears its own frames |
+| NoC (5) | AXI4-Stream, 4-phase, 2-phase and credit links between two SMs over the virtual pins with random host back-pressure: 40 transfers each, in order, none lost; 4-phase sequence and bundled-data stability; flits never exceed credits |
+| user protocol | `examples/protocols/ws2812.jl`: pulse widths and bit period of WS2812 data |
+
+Result: **90 / 90 pass** (`julia --project=<env with JSON.jl> jx/test_compiler.jl`).
 
 ## 2. RTL equivalence (Julia model vs generated Verilog): `jx/trace_equiv.jl`
 
-Every golden-model test run records each clock's full input vector (pads plus SRAM read data) and full output vector
-(pads, SRAM address/write enables/write data). The MealyXLS vector test bench replays each trace on the
-JuliaXLS-generated `src/pw_core.v` in Icarus Verilog and compares all 73 output bits on every clock.
+Every golden-model test run records each clock's full input vector (pads, the falling-edge pad sample and SRAM read
+data) and full output vector (pads, SRAM address/write enable/write data). The MealyXLS vector test bench replays
+each trace on the JuliaXLS-generated `src/pw_core.v` in Icarus Verilog and compares all 73 output bits on every
+clock. Traces longer than 1.5 M clocks (the nominal-timing link-pulse runs) are not recorded; their behaviour is
+covered by the time-scaled runs and the RTL test.
 
-Result: **18 traces, 2,230,384 clock cycles, 0 mismatches.**
+Result: **37 traces (all testsets, including USB, link pulses and the fast lane), 5,266,396 clock cycles, 0
+mismatches.**
 
 ## 3. cocotb (RTL and gate level): `test/test.py`
 
@@ -55,9 +89,13 @@ This is the Tiny Tapeout test bench (`tb.v` plus the IHP SRAM behavioural model)
 | test_i2c | write then repeated-START read from an I2C target model (SM2) |
 | test_uart_8e1 | parity framing |
 | test_crc32 | against Python `zlib.crc32` (SM3) |
+| test_usb_ls | USB low-speed device: SETUP + DATA0 -> ACK, IN -> staged DATA1 -> host ACK (host SPI at clk/8) |
+| test_eth10_link_pulses | 10BASE-T link pulses, intervals scaled 16x: TX on SM0 looped back into RX on SM1; NLPs, then a code word |
+| test_lane_eth10_loopback | fast lane: a 60-byte frame from SM2's quarter, Manchester with FCS on uo0/uo1, looped into ui0 (both clock edges sampled by `project.v`), received into SM3's quarter; data, FCS and flags checked |
 
-Results: RTL **6 / 6 pass** (`make -B` in `test/`). Gate level, on the submission netlist with the sg13cmos5l cell
-models and the SRAM model (`test/run_gl.sh`, the same files as TT's gl_test action): **6 / 6 pass**.
+Results: RTL **9 / 9 pass** (`make -B` in `test/`). Gate level, on the submission netlist with the sg13cmos5l cell
+models and the SRAM model (`test/run_gl.sh`, the same files as TT's gl_test action): **6 / 6 pass** (8x4 netlist;
+the USB, link-pulse and lane tests not yet run at gate level).
 
 ## 4. Physical sign-off
 

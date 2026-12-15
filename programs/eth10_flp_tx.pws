@@ -1,0 +1,45 @@
+; 10BASE-T link pulses and auto-negotiation, transmit side (IEEE 802.3 clause 14 NLP, clause 28 FLP bursts).
+;   TD+ = uo0, TD- = uo1, to the transmit pair through 10BASE-T magnetics (docs/ETHERNET_TUTORIAL.md).
+;   A link pulse is one tick of TD+ high / TD- low (80 ns at 50 MHz, clkdiv 1); between pulses both are low.
+; TX FIFO: a 16-bit link code word (D0 = bit 0). Once per burst interval the SM pulls the next word from the FIFO,
+; or repeats the last one if the FIFO is empty (`pull noblock` copies X), and sends it as an FLP burst:
+; 17 clock pulses 125 us apart, with a data pulse 62.5 us after a clock pulse for every 1 bit. A word of 0 (never a
+; valid code word: the selector field is not 0) sends one normal link pulse (NLP) per interval instead.
+; Timing from the chip clock MHZ (ticks = MHZ / 4 per microsecond): `pwasm.py -D MHZ=40` for the fast lane's
+; 10BASE-T clock.
+.program eth10_flp_tx
+.define TP uo0
+.define MHZ 50
+.define HALF1 (625*MHZ)//40-4     ; clock pulse -> data position: 4 + HALF1 ticks = 62.5 us (781 ticks at 50 MHz)
+.define HALF2 (625*MHZ)//40-5     ; data position -> next clock: 5 + HALF2 ticks
+.define GAPN 8191
+.define GAP (3500*MHZ)//8194-1   ; burst / NLP interval: (GAP + 1) x (GAPN + 3) ticks + the burst, about 16 ms
+.clkdiv 1
+.set TP 2                           ; set pins: 1 = pulse (TD+ high, TD- low), 0 = idle
+.out TP 1                           ; out pins: TD+ = the data bit
+.shift out=right
+.init_pins (3<<TP) 0
+.wrap_target
+burst:  pull noblock                ; the next code word, or the last one again
+        mov x, osr
+        jmp !x, nlp                 ; 0: normal link pulses
+        set y, 15                   ; 16 data bits
+clk:    set pins, 1                 ; t: clock pulse
+        set pins, 0                 ; t+1
+        set z, HALF1                ; t+2
+d1:     jmp z--, d1                 ; t+3 ... (HALF1 + 1 ticks)
+        out pins, 1                 ; t+781: data pulse if the bit is 1 (D0 first)
+        set pins, 0
+        set z, HALF2
+d2:     jmp z--, d2
+        jmp y--, clk                ; next clock at t+1562
+        set pins, 1                 ; the 17th clock pulse
+        set pins, 0
+        jmp gap
+nlp:    set pins, 1                 ; NLP
+        set pins, 0
+gap:    set y, GAP                  ; wait for the next interval
+g1:     set z, GAPN
+g2:     jmp z--, g2
+        jmp y--, g1
+.wrap

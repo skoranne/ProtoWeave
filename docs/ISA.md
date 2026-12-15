@@ -48,8 +48,10 @@ Every instruction is 32 bits wide and executes in one SM tick (`clk / clkdiv`) p
 
 - `in`: pins (from in_base), x, y, null, z, time, isr, osr.
 - `out`: pins (out_base/out_count), x, y, null, pindirs, pc, isr, z.
-- `mov` dst: pins, x, y, z, isr, osr, pc, pindirs, crc, crchi.
-- `mov` src: pins, x, y, z, pinshi, isr, osr, null, status, crc, time, rawpins (unsynchronised), pc, crchi.
+- `mov` dst: pins, x, y, z, isr, osr, pc, pindirs, crc, crchi, lcmd (a fast-lane command: bit 15 = transmit
+  [11:0] bytes from the LTX start word; bit 14 = arm the receiver at buffer word [9:0], up to the end of that quarter).
+- `mov` src: pins, x, y, z, pinshi, isr, osr, null, status, crc, time, rawpins (unsynchronised), pc, crchi,
+  lstat (fast-lane status flags, LSTAT[15:0]), llen (bits in the last received frame, LSTAT[31:16]).
 - `set`: pins (set_base/set_count), x, y, z, pindirs.
 
 ## Pin space
@@ -70,5 +72,6 @@ When two SMs write the same pin in one clock, the higher-numbered SM wins.
 `.set base count`, `.sideset base count [pindirs]`, `.in base`, `.jmp_pin pin`,
 `.shift in=left|right out=left|right autopush=n autopull=n`, `.crc poly= width= msb check= init=`, `.od mask`,
 `.init_pins mask value`, `.init_dirs mask value`, `.wrap_target` / `.wrap`. Expressions accept pin names
-(`uio0`, `uo3`, `ui1`, `v0`) and `+ - * // % << >> | & ^ ~`. The output is JSON (words, SM registers, globals) and
+(`uio0`, `uo3`, `ui1`, `v0`), labels (their address, e.g. `set x, ret` for a `mov pc, x` return) and
+`+ - * // % << >> | & ^ ~`. The output is JSON (words, SM registers, globals) and
 optionally a hex image.

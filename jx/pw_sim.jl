@@ -18,22 +18,22 @@ mutable struct PWSim
     contention::Int
     vcd::Union{Nothing,IO}
     rec::Union{Nothing,Vector{Tuple{TopIn,TopOut}}}     # per-cycle (inputs, outputs) for RTL / GL replay
+    pull::UInt8                     # level of an undriven uio line (pull-ups; a 0 bit is a pull-down)
+    emask::UInt16                   # pins ({ui, uio} bits) whose level half a clock before this edge a peer set ...
+    eval::UInt16                    # ... to this (else that level is the one at the edge)
 end
 
 function PWSim()
     PWSim(top_reset(), zeros(UInt32, 1024), 0x00000000, 0x80, 0x1f, 0x00, 0x00, 0xff, 0,
-          Any[], 0, nothing, get(ENV, "PW_RECORD", "") == "" ? nothing : (push!(ALL_TRACES, Tuple{TopIn,TopOut}[]); ALL_TRACES[end]))
+          Any[], 0, nothing, get(ENV, "PW_RECORD", "") == "" ? nothing : (push!(ALL_TRACES, Tuple{TopIn,TopOut}[]); ALL_TRACES[end]),
+          0xff, 0x0000, 0x0000)
 end
 const ALL_TRACES = Vector{Vector{Tuple{TopIn,TopOut}}}()
+const REC_MAX = Ref(parse(Int, get(ENV, "PW_RECORD_MAX", "1500000")))
+const DROPPED = Ref(0)
 
 # Pad outputs (a function of the state only)
-function pads(s::Top)
-    p8 = UInt8(s.pout & 0xff)
-    uio_out = p8 & ~s.od
-    uio_oe = (s.poe & ~s.od) | (~p8 & s.od)
-    uo = UInt8((s.pout >> 8) & 0x7f) | (((s.host.tsh >> 31) & 1) != 0 ? 0x80 : 0x00)
-    return uo, uio_out, uio_oe
-end
+pads(s::Top) = pad_out(s)
 
 uo(sim::PWSim) = pads(sim.s)[1]
 
@@ -43,20 +43,27 @@ function resolve!(sim::PWSim)
     dut_low = oe & ~o
     dut_high = oe & o
     sim.contention += count_ones((dut_high & sim.peer_drv) | (dut_low & sim.peer_hi))
-    sim.line = ~(dut_low | sim.peer_drv)
+    sim.line = (sim.pull | dut_high | sim.peer_hi) & ~(dut_low | sim.peer_drv)
     return sim.line
 end
 
 function cycle!(sim::PWSim)
     resolve!(sim)
+    sim.emask = 0x0000
     for p in sim.peers
         p(sim)
     end
     line = resolve!(sim)
     ui = (sim.ui & 0xe0) | (sim.peer_ui & 0x1f)
-    inp = TopIn(ui, line, sim.dout)
+    now = (UInt16(ui) << 8) | UInt16(line)
+    inp = TopIn(ui, line, sim.dout, (now & ~sim.emask) | (sim.eval & sim.emask))
     ns, o = pw_step(sim.s, inp)
-    sim.rec === nothing || push!(sim.rec, (inp, o))
+    if sim.rec !== nothing                          # traces longer than PW_RECORD_MAX clocks are dropped (too long
+        push!(sim.rec, (inp, o))                    # for the Verilog replay; the nominal-timing link-pulse tests)
+        if length(sim.rec) > REC_MAX[]
+            empty!(sim.rec); sizehint!(sim.rec, 0); sim.rec = nothing; DROPPED[] += 1
+        end
+    end
     if o.mwe
         sim.mem[Int(o.maddr & 0x03ff) + 1] = o.mdin
     else
@@ -107,6 +114,9 @@ end
 be32(w) = UInt8[(w >> 24) & 0xff, (w >> 16) & 0xff, (w >> 8) & 0xff, w & 0xff]
 sm_addr(sm, r) = 0x400 + 16 * sm + r
 const G_PINOUT, G_PINOE, G_PINS, G_OD, G_TIME, G_ID, G_SMEN = 0x480, 0x481, 0x482, 0x483, 0x484, 0x485, 0x486
+# fast serial lane (globals 0x488-0x492)
+const L_MODE, L_PINS, L_TX, L_RX, L_SYNC, L_SMASK, L_EOP, L_STAT = 0x488, 0x489, 0x48a, 0x48b, 0x48c, 0x48d, 0x48e, 0x48f
+const L_CRCPOLY, L_CRCINIT, L_CRCCHK = 0x490, 0x491, 0x492
 const R_CTRL, R_CLKDIV, R_PINCTRL, R_EXECCTRL, R_SHIFTCTRL, R_TX, R_RX, R_FSTAT = 0, 1, 2, 3, 4, 5, 6, 7
 const R_CRCPOLY, R_CRC, R_CRCCFG, R_CRCCHK, R_X, R_Y, R_Z, R_W = 8, 9, 10, 11, 12, 13, 14, 15
 

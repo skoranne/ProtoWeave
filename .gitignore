@@ -15,3 +15,6 @@ __pycache__/
 jx/equiv/
 jx/rtl/
 tt/
+formal/lean/.lake/
+formal/yosys/build/
+formal/**/build/

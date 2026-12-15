@@ -13,6 +13,11 @@ SRAM (IHP `RM_IHPSG13_1P_1024x32`) and has its own:
 - a 32-bit CRC unit with programmable polynomial, bit order and check value (CRC-5/16 USB, CRC-8, CRC-32 ...);
 - a global free-running TIME counter, for timestamps and logic-analyser style capture.
 
+A **fast serial lane** handles line rates the state machines cannot reach. It runs at the full clock with
+programmable line code (NRZ, NRZI, Manchester), bit period, bit stuffing, sync word, CRC and end-of-packet states,
+and samples its input on both clock edges. Frames are stored in the program SRAM quarters of stopped state machines.
+With a 40 MHz clock it sends and receives 10BASE-T Ethernet frames (10 Mb/s Manchester, FCS generated and checked).
+
 The 32-pin space is the 8 bidirectional pins (with per-pin open drain for I2C), 7 outputs, 5 inputs, the host port and 8
 virtual flag pins. Any SM can use any pin. All inputs pass a 2-flop synchroniser.
 
@@ -32,10 +37,13 @@ See `docs/ARCHITECTURE.md` and `docs/ISA.md` in the repository for the full regi
 4. Push bytes with `push(0, b"hello")`. They appear as 8N1 serial on uo[0].
 
 Example programs: UART TX/RX, SPI controller (all four modes), I2C controller (clock stretching, repeated START,
-ACK/NACK reporting), UART 8E1/8O1 with hardware parity, and a CRC-32 engine. All four run concurrently, and a
-state machine can be reloaded while the others keep running.
+ACK/NACK reporting), UART 8E1/8O1 with hardware parity, a CRC-32 engine, a USB 1.1 low-speed device, and 10BASE-T
+link pulses / auto-negotiation plus a receive queue for Ethernet frames on the fast lane. Protocols run concurrently,
+and a state machine can be reloaded while the others keep running.
 
 ## External hardware
 
 Nothing for loopback tests. For I2C, add pull-ups on uio[0] (SDA) and uio[1] (SCL), or use the RP2350 pull-ups. A
-USB-UART adapter, an SPI flash or an I2C EEPROM make good targets.
+USB-UART adapter, an SPI flash or an I2C EEPROM make good targets. For 10BASE-T: an RJ45 jack with magnetics, two
+series resistors from uo[0]/uo[1] to the transmit pair and a fast comparator from the receive pair to ui[0], with a
+40 MHz clock (see `docs/ETHERNET_TUTORIAL.md`).

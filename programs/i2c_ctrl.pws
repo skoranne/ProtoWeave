@@ -2,11 +2,11 @@
 ; Each TX FIFO word is one byte command:  [15:8] data byte,  bit0 START (or repeated START) before the byte,
 ;   bit1 STOP after the byte,  bit2 READ (receive a byte instead of sending one),  bit3 NACK the received byte.
 ; RX FIFO: write -> the target's ACK bit (0 = ACK);  read -> the received byte (low 8 bits).
-; Quarter-period ticks: clkdiv ~= f_clk / (7 * f_SCL)    (100 kHz at 50 MHz: 71)
+; About 7 ticks per SCL period, an SM tick is 4 * clkdiv clocks: clkdiv ~= f_clk / (28 * f_SCL)  (100 kHz at 50 MHz: 17.86)
 .program i2c_ctrl
 .define SDA uio0
 .define SCL uio1
-.clkdiv 71
+.clkdiv 17.86
 .od (1<<SDA)|(1<<SCL)
 .init_pins (1<<SDA)|(1<<SCL) (1<<SDA)|(1<<SCL)
 .out SDA 1

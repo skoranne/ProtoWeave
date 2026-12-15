@@ -78,23 +78,95 @@ struct Host
     pp::UInt8          # bit 2: pending RX FIFO pop of SM (pp & 3)
 end
 
+# The fast serial lane ("loom"): a bit-level serialiser / deserialiser that runs at the full clock rate, for line
+# rates the state machines cannot reach (10BASE-T Manchester, USB full-speed NRZI). Programmable line code (NRZ,
+# NRZI, Manchester), unit period in clocks, bit stuffing, sync-word match, CRC (reflected, any polynomial up to 32
+# bits), end-of-packet line states and pins. Frames live in the program SRAM: any quarter whose SM is stopped is a
+# 256-word buffer, which the lane reads and writes in that SM's idle fetch slot (once every 4 clocks).
+struct Loom
+    mode::UInt32       # [1:0] code (0 NRZ, 1 NRZI, 2 Manchester), [2] invert, [3] bit stuffing, [4] TX appends CRC,
+                       # [7:5] CRC bytes (1-4, 0 = 4), [11:8] TX bytes not covered by the CRC, [15:12] RX bytes after
+                       # the sync word not covered by the CRC, [23:16] unit period - 1
+                       # (clocks; a Manchester half-bit, else a bit), [31:24] RX in half-clocks: Manchester, the
+                       # earliest an edge counts as the next mid-bit edge, after the predicted previous one (between
+                       # the bit boundary and mid-bit: 3/4 bit); NRZ / NRZI, the sample point after an edge
+    pinsel::UInt32     # [4:0] TX P pin, [9:5] TX N pin, [10] N = !P, [11] drive output enables, [20:16] RX pin,
+                       # [28:24] RX second pin (SE0 end of packet), [29] SE0 detection on
+    sync::UInt32       # RX starts after (last 32 decoded bits & smask) == sync (newest bit in bit 31)
+    smask::UInt32
+    eop::UInt32        # [1:0] (N,P) level 1, [7:2] units, [9:8] level 2, [15:10] units, [31:16] RX end: no edge
+                       # for this many clocks
+    crcpoly::UInt32
+    crcinit::UInt32
+    crcchk::UInt32     # RX: CRC register after the whole frame (the residue) when the frame is good
+    # transmit
+    tst::UInt8         # 0 idle, 1 loading, 2 data / CRC, 3 end level 1, 4 end level 2
+    taddr::UInt16      # next buffer word to fetch
+    tbits::UInt16      # data bits still to take from the buffer
+    tskip::UInt16      # data bits before the CRC starts
+    tsh::UInt32        # bits being sent (LSB first)
+    tshn::UInt8        # bits left in tsh
+    tnext::UInt32      # prefetched buffer word
+    tnv::Bool
+    tcap::Bool         # the buffer read issued last clock: capture the SRAM output into tnext
+    tcrcph::Bool       # sending the CRC
+    tcrc::UInt32
+    tcnt::UInt8        # clocks left in the current unit
+    thalf::Bool        # Manchester: the second half of the bit is next
+    tbit::Bool
+    tlev::Bool         # NRZI line level
+    tones::UInt8       # consecutive ones (stuffing)
+    tecnt::UInt8       # end-of-packet units left
+    tp::Bool           # TX P level
+    tn::Bool           # TX N level
+    # receive
+    rarm::Bool
+    ract::Bool         # in a frame (sync seen)
+    rdone::Bool
+    rcrcok::Bool
+    rovf::Bool         # buffer full or a write could not be made in time
+    rserr::Bool        # bit-stuffing error
+    raddr::UInt16      # next buffer word to write
+    rlim::UInt16       # buffer end (exclusive)
+    rsh::UInt32        # last 32 decoded bits (sync search)
+    rw::UInt32         # word being assembled
+    rwn::UInt8
+    rq::UInt32         # full word waiting for a buffer write
+    rqv::Bool
+    rfin::Bool         # the last, partial word (rw) waits for a buffer write
+    rbits::UInt16
+    rcrc::UInt32
+    rcnt::UInt16       # half-clocks since the last accepted edge (Manchester) / bit phase (NRZ, NRZI)
+    ridle::UInt16      # clocks since the last edge
+    rprev::Bool
+    rlev::Bool         # NRZI previous level
+    rones::UInt8
+    tstart::UInt16     # latched LTX start word (for SM-started transmits)
+end
+
 struct Top
     sm::NTuple{NSM,SM} # the ring: sm[1] is the head (SM number `slot`), sm[k] is SM (slot + k - 1) mod NSM
     slot::UInt8
     ir::UInt32         # registered SRAM output: the instruction of the head SM
+    irb::UInt32        # a second copy, stored inverted (~ir) so synthesis keeps it apart: it feeds the operand
+                       # field of IN / OUT / MOV / ALU (shift counts, source selects), splitting the fanout of ir
     host::Host
     s1::UInt16         # first synchroniser stage {ui_in, uio_in}
     s2::UInt16         # second stage
+    e1::UInt16         # first stage for the falling-edge sample of {ui_in, uio_in} (taken in project.v)
+    e2::UInt16
     pout::UInt32       # pin output register (pins 0-14 drive pads, 24-31 are virtual pins)
     poe::UInt8         # output enables of the bidirectional pins 0-7
     od::UInt8          # open-drain mask of pins 0-7
     time::UInt32       # free-running cycle counter
+    loom::Loom
 end
 
 struct TopIn
     ui::UInt8
     uio::UInt8
     m::UInt32          # program SRAM read data
+    ein::UInt16        # {ui_in, uio_in} sampled at the previous falling clock edge (project.v)
 end
 
 struct TopOut
@@ -110,7 +182,7 @@ end
 # Constants and reset
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
-const PW_VERSION = 0x00040100          # 4.1: 16-bit datapath, 4 state machines in a barrel
+const PW_VERSION = 0x00040200          # 4.2: 16-bit datapath, 4 state machines in a barrel, fast serial lane
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -121,8 +193,14 @@ sm_reset() = SM(false, false, false, 0x00, 0x00, 0x0000, 0x00, 0x0000, 0x0000, 0
                 SHIFTCTRL_RESET, 0xEDB88320, false, 0xDEBB20E3)
 host_reset() = Host(false, 0x00, 0x00, 0x00, 0x0000, 0x00000000, 0x00000000, 0x00000000, false, 0x00,
                      false, 0x0000, 0x00000000, false, 0x0000, 0x00)
-top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, host_reset(), 0x0000, 0x0000, 0x00000000, 0x00,
-                  0x00, 0x00000000)
+loom_reset() = Loom(0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 0xEDB88320, 0xFFFFFFFF, 0xDEBB20E3,
+                    0x00, 0x0000, 0x0000, 0x0000, 0x00000000, 0x00, 0x00000000, false, false, false, 0x00000000,
+                    0x00, false, false, false, 0x00, 0x00, false, false,
+                    false, false, false, false, false, false, 0x0000, 0x0000, 0x00000000, 0x00000000, 0x00,
+                    0x00000000, false, false, 0x0000, 0x00000000, 0x0000, 0x0000, false, false, 0x00, 0x0000)
+top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, 0xffffffff, host_reset(), 0x0000, 0x0000, 0x0000, 0x0000,
+                  0x00000000, 0x00,
+                  0x00, 0x00000000, loom_reset())
 
 # ------------------------------------------------------------------------------------------------------------------
 # Bit helpers
@@ -198,6 +276,8 @@ struct SMOut
     rxpush::Bool
     rxdata::UInt16
     txpop::Bool
+    lcmd::Bool         # MOV LCMD: a command for the fast serial lane
+    lval::UInt16
 end
 
 @inline function gpr(s::SM, code::UInt16)
@@ -210,8 +290,8 @@ end
     SM(en, valid, stalled, pc, dly, divcnt, divacc, x, y, z, isr, isrc, osr, osrc, crc, fz, fc, s.tx, s.rx, s.divint,
        s.divfrac, s.pinctrl, s.wrap, s.emisc, s.shiftctrl, s.crcpoly, s.crcmsb, s.crcchk)
 
-function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
-    nop = SMOut(0x00000000, 0x00000000, 0x00000000, 0x00000000, false, 0x0000, false)
+function sm_step(s::SM, ins::UInt32, insb::UInt32, pins::UInt32, pout::UInt32, time::UInt32, lstat::UInt16, llen::UInt16)
+    nop = SMOut(0x00000000, 0x00000000, 0x00000000, 0x00000000, false, 0x0000, false, false, 0x0000)
     # ---- clock divider ----
     tick = s.divcnt == 0x0000
     acc2 = s.divacc + s.divfrac
@@ -246,6 +326,7 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
     sv = (ins >> 21) & 0x0000001f
     dl = UInt8((ins >> 16) & 0x1f)
     f = UInt16(ins & 0x0000ffff)
+    fb = UInt16(~insb & 0x0000ffff)                 # the same field from the duplicate register
     seqpc = s.pc == wrap_top ? wrap_bottom : s.pc + 0x01
 
     in_pins = UInt16(rotr32(pins, in_base) & 0x0000ffff)
@@ -259,6 +340,7 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
     halt = false
     wsel = 0x00; wdata = 0x0000; wbase = 0x00; wcount = 0x00   # the shared pin-write port (1 pins, 2 pindirs)
     rxpush = false; rxdata = 0x0000; txpop = false
+    lcmd = false; lval = 0x0000
     crc_go = false; crc_b = false
     ydec = false                                                # Y-- (JMP Y-- or WAIT timeout count)
 
@@ -299,14 +381,14 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
             ydec = tmo
         end
     elseif op == 0x02                               # IN src, count
-        src = (f >> 13) & 0x0007
-        cnt = UInt8(f & 0x000f); n = cnt == 0x00 ? 0x10 : cnt
+        src = (fb >> 13) & 0x0007
+        cnt = UInt8(fb & 0x000f); n = cnt == 0x00 ? 0x10 : cnt
         d = src == 0x0 ? in_pins : src == 0x1 ? x : src == 0x2 ? y : src == 0x3 ? 0x0000 :
             src == 0x4 ? z : src == 0x5 ? UInt16(time & 0x0000ffff) : src == 0x6 ? isr : osr
         dm_ = d & mask16(n)
         nisr = n == 0x10 ? dm_ : in_right ? (isr >> n) | (dm_ << (0x10 - n)) : (isr << n) | dm_
         nc = isrc + n; nc = nc > 0x10 ? 0x10 : nc
-        crc_go = bit16(f, 12); crc_b = bit16(dm_, 0)
+        crc_go = bit16(fb, 12); crc_b = bit16(dm_, 0)
         if autopush && nc >= push_th
             if rxf
                 stall = true; crc_go = false
@@ -317,8 +399,8 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
             isr = nisr; isrc = nc
         end
     elseif op == 0x03                               # OUT dst, count
-        dst = (f >> 13) & 0x0007
-        cnt = UInt8(f & 0x000f); n = cnt == 0x00 ? 0x10 : cnt
+        dst = (fb >> 13) & 0x0007
+        cnt = UInt8(fb & 0x000f); n = cnt == 0x00 ? 0x10 : cnt
         refill = autopull && osrc >= pull_th
         if refill && txe
             stall = true
@@ -329,7 +411,7 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
             data = n == 0x10 ? o0 : out_right ? o0 & mask16(n) : o0 >> (0x10 - n)
             osr = n == 0x10 ? 0x0000 : out_right ? o0 >> n : o0 << n
             nc = c0 + n; osrc = nc > 0x10 ? 0x10 : nc
-            crc_go = bit16(f, 12); crc_b = bit16(data, 0)
+            crc_go = bit16(fb, 12); crc_b = bit16(data, 0)
             if dst == 0x0
                 wsel = 0x01; wdata = data; wbase = out_base; wcount = out_count
             elseif dst == 0x1
@@ -365,14 +447,14 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
             txpop = true; osr = fifo_head(s.tx); osrc = 0x00
         end
     elseif op == 0x06                               # MOV dst, op, src
-        dst = (f >> 12) & 0x000f
-        mop = (f >> 10) & 0x0003
-        src = f & 0x000f
+        dst = (fb >> 12) & 0x000f
+        mop = (fb >> 10) & 0x0003
+        src = fb & 0x000f
         st = UInt16(s.tx.n) | (UInt16(s.rx.n) << 4) | (fz ? 0x0100 : 0x0000) | (fc ? 0x0200 : 0x0000)
         d = src == 0x0 ? in_pins : src == 0x1 ? x : src == 0x2 ? y : src == 0x3 ? z : src == 0x4 ? UInt16(pins >> 16) :
             src == 0x5 ? isr : src == 0x6 ? osr : src == 0x7 ? 0x0000 : src == 0x8 ? st :
             src == 0x9 ? UInt16(crc & 0x0000ffff) : src == 0xa ? UInt16(time & 0x0000ffff) :
-            src == 0xb ? UInt16(pins & 0x0000ffff) : src == 0xc ? UInt16(s.pc) : UInt16(crc >> 16)
+            src == 0xb ? UInt16(pins & 0x0000ffff) : src == 0xc ? UInt16(s.pc) : src == 0xe ? lstat : src == 0xf ? llen : UInt16(crc >> 16)
         v = mop == 0x1 ? ~d : mop == 0x2 ? brev16(d) : mop == 0x3 ? bswap(d) : d
         if dst == 0x0
             wsel = 0x01; wdata = v; wbase = out_base; wcount = out_count
@@ -394,6 +476,8 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
             crc = UInt32(v)
         elseif dst == 0xa
             crc = (crc & 0x0000ffff) | (UInt32(v) << 16)
+        elseif dst == 0xb
+            lcmd = true; lval = v
         end
     elseif op == 0x07                               # SET dst, imm13
         dst = (f >> 13) & 0x0007
@@ -416,10 +500,10 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
         wsel = kind == 0x1 ? 0x02 : 0x01
         wdata = kind == 0x2 ? (bit(pout, p) ? 0x0000 : 0x0001) : (bit16(f, 8) ? 0x0001 : 0x0000)
     elseif op == 0x09                               # ALU aop, dst, src|imm8
-        aop = (f >> 12) & 0x000f
-        dsel = (f >> 10) & 0x0003
+        aop = (fb >> 12) & 0x000f
+        dsel = (fb >> 10) & 0x0003
         a = gpr(s, dsel)
-        b = bit16(f, 9) ? (f & 0x00ff) : gpr(s, f)
+        b = bit16(fb, 9) ? (fb & 0x00ff) : gpr(s, fb)
         sum = a + b
         dif = a - b
         r = aop == 0x0 ? sum : aop == 0x1 ? dif : aop == 0x2 ? a & b : aop == 0x3 ? a | b :
@@ -469,10 +553,264 @@ function sm_step(s::SM, ins::UInt32, pins::UInt32, pout::UInt32, time::UInt32)
         # a stalled instruction applies only its side-set and the WAIT timeout count (no stalling instruction
         # writes pins itself)
         return smdyn(s, true, true, true, s.pc, 0x00, divcnt, divacc, s.x, y, s.z, s.isr, s.isrc, s.osr, s.osrc,
-                     s.crc, s.fz, s.fc), SMOut(pv, pm, dv, dm, false, 0x0000, false)
+                     s.crc, s.fz, s.fc), SMOut(pv, pm, dv, dm, false, 0x0000, false, false, 0x0000)
     end
     return smdyn(s, !halt, !halt, false, npc, dl, divcnt, divacc, x, y, z, isr, isrc, osr, osrc, crc, fz, fc),
-           SMOut(pv, pm, dv, dm, rxpush, rxdata, txpop)
+           SMOut(pv, pm, dv, dm, rxpush, rxdata, txpop, lcmd, lval)
+end
+
+# ------------------------------------------------------------------------------------------------------------------
+# Fast serial lane, one clock
+# ------------------------------------------------------------------------------------------------------------------
+struct LoomMem
+    rd::Bool           # read buffer word `addr` (data in the next clock)
+    wr::Bool           # write `data` to buffer word `addr`
+    addr::UInt16       # 10-bit SRAM word address
+    data::UInt32
+end
+
+@inline sat16(x::UInt16) = x == 0xffff ? x : x + 0x0001
+@inline crcmask(nb::UInt8) = nb == 0x01 ? 0x000000ff : nb == 0x02 ? 0x0000ffff : nb == 0x03 ? 0x00ffffff : 0xffffffff
+
+# pins: synchronised pin space (sampled at the rising edge); epins: the same sampled half a clock earlier, at the
+# falling edge (the receiver works in half-clock steps); m: SRAM read data (for a read issued last clock); id3: the
+# program quarter whose fetch slot this is; free: that quarter's SM is stopped and the host is not using the slot.
+function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, free::Bool)
+    md = l.mode
+    code = UInt8(md & 0x00000003)
+    inv = bit(md, 2); stuff = bit(md, 3); tcrcen = bit(md, 4)
+    cb = UInt8((md >> 5) & 0x00000007); cbytes = cb == 0x00 ? 0x04 : cb
+    per = UInt8((md >> 16) & 0x000000ff)
+    win = UInt16((md >> 24) & 0x000000ff)
+    manch = code == 0x02; nrzi = code == 0x01
+    ev = l.eop
+    lv1 = UInt8(ev & 0x00000003); u1 = UInt8((ev >> 2) & 0x0000003f)
+    lv2 = UInt8((ev >> 8) & 0x00000003); u2 = UInt8((ev >> 10) & 0x0000003f)
+    tmo = UInt16(ev >> 16)
+
+    # ---- transmit ----
+    tst = l.tst; taddr = l.taddr; tbits = l.tbits; tskip = l.tskip; tsh = l.tsh; tshn = l.tshn
+    tnext = l.tcap ? m : l.tnext
+    tnv = l.tcap ? true : l.tnv
+    tcrcph = l.tcrcph; tcrc = l.tcrc; tcnt = l.tcnt; thalf = l.thalf; tbit = l.tbit; tlev = l.tlev
+    tones = l.tones; tecnt = l.tecnt; tp = l.tp; tn = l.tn
+    if tst == 0x01 && tnv                                # loading: start once the first word is in (the first
+        tsh = tnext; tshn = 0x20; tnv = false; tst = 0x02; tcnt = 0x00; thalf = false   # unit goes out now)
+    end
+    if tst == 0x02                                       # data and CRC
+        if tcnt != 0x00
+            tcnt = tcnt - 0x01
+        else
+            tcnt = per
+            if manch && thalf                            # second half of a Manchester bit: the bit itself
+                tp = tbit ⊻ inv; tn = !tp; thalf = false
+            else
+                b = false; send = true
+                if stuff && tones == 0x06                # a stuffed zero
+                    tones = 0x00
+                else
+                    if !tcrcph && tbits == 0x0000 && tcrcen
+                        tcrcph = true; tsh = ~tcrc & crcmask(cbytes); tshn = cbytes << 3
+                    end
+                    if (tcrcph && tshn == 0x00) || (!tcrcph && tbits == 0x0000)
+                        send = false                     # done: end-of-packet states
+                        tst = u1 != 0x00 ? 0x03 : u2 != 0x00 ? 0x04 : 0x00
+                        tecnt = u1 != 0x00 ? u1 - 0x01 : u2 - 0x01
+                        lvx = u1 != 0x00 ? lv1 : lv2
+                        tp = (lvx & 0x01) != 0x00; tn = (lvx & 0x02) != 0x00
+                    else
+                        if !tcrcph && tshn == 0x00
+                            tsh = tnext; tshn = 0x20; tnv = false
+                        end
+                        b = bit(tsh, 0); tsh = tsh >> 1; tshn = tshn - 0x01
+                        if !tcrcph
+                            tbits = tbits - 0x0001
+                            if tskip == 0x0000
+                                tcrc = crc_bit(tcrc, b, l.crcpoly, false)
+                            else
+                                tskip = tskip - 0x0001
+                            end
+                        end
+                        tones = b ? (tones == 0x07 ? tones : tones + 0x01) : 0x00
+                    end
+                end
+                if send
+                    tlev = nrzi ? (b ? tlev : !tlev) : tlev
+                    line = manch ? !b : nrzi ? tlev : b
+                    tp = line ⊻ inv; tn = !tp; tbit = b; thalf = manch
+                end
+            end
+        end
+    elseif tst == 0x03 || tst == 0x04                    # end-of-packet line states, in units
+        if tcnt != 0x00
+            tcnt = tcnt - 0x01
+        else
+            tcnt = per
+            if tecnt != 0x00
+                tecnt = tecnt - 0x01
+            elseif tst == 0x03 && u2 != 0x00
+                tst = 0x04; tecnt = u2 - 0x01
+                tp = (lv2 & 0x01) != 0x00; tn = (lv2 & 0x02) != 0x00
+            else
+                tst = 0x00
+            end
+        end
+    end
+
+    # ---- receive ----
+    ps = l.pinsel
+    rpin = UInt8((ps >> 16) & 0x0000001f); rpin2 = UInt8((ps >> 24) & 0x0000001f)
+    rraw = bit(pins, rpin)
+    r = rraw ⊻ inv                                       # late half (rising-edge sample)
+    re = bit(epins, rpin) ⊻ inv                          # early half (falling-edge sample)
+    se0 = bit(ps, 29) && !rraw && !bit(pins, rpin2)
+    e1 = re != l.rprev; e2 = r != re
+    ridle = (e1 || e2) ? 0x0000 : sat16(l.ridle)
+    # counters in half-clock steps: the early sample, then the late one. A bit is decided in at most one half.
+    perh = (UInt16(per) + 0x0001) << 1
+    bitv = false; b = false; rlev = l.rlev
+    if manch
+        # rcnt = 0x0100 + half-clocks since the predicted mid-bit edge. An edge at least `win` after the prediction
+        # is the next mid-bit edge (the bit is the level after it); the prediction then moves by half the error
+        # (a first-order clock recovery loop, so one jittered edge does not shift the next window by its full error).
+        pb = (UInt16(per) + 0x0001) << 2                 # bit period in half-clocks
+        c1 = l.rcnt >= 0x7fff ? 0x7fff : l.rcnt + 0x0001
+        a1 = e1 && c1 >= 0x0100 + win
+        n1 = (c1 + 0x0100 - pb) >> 1
+        c1b = a1 ? (n1 > 0x0100 + pb ? 0x0100 + pb : n1) : c1
+        c2 = c1b >= 0x7fff ? 0x7fff : c1b + 0x0001
+        a2 = e2 && c2 >= 0x0100 + win
+        n2 = (c2 + 0x0100 - pb) >> 1
+        bitv = a1 || a2
+        b = a2 ? r : re
+        rcnt = a2 ? (n2 > 0x0100 + pb ? 0x0100 + pb : n2) : c2
+    else                                                 # restart the bit phase at each edge, sample at win
+        c1 = e1 ? 0x0000 : (l.rcnt + 0x0001 == perh ? 0x0000 : l.rcnt + 0x0001)
+        s1 = c1 == win
+        c2 = e2 ? 0x0000 : (c1 + 0x0001 == perh ? 0x0000 : c1 + 0x0001)
+        s2 = c2 == win
+        bitv = s1 || s2
+        lvl = s2 ? r : re
+        b = nrzi ? lvl == l.rlev : lvl
+        rlev = bitv ? lvl : l.rlev
+        rcnt = c2
+    end
+    rarm = l.rarm; ract = l.ract; rdone = l.rdone; rcrcok = l.rcrcok; rovf = l.rovf; rserr = l.rserr
+    raddr = l.raddr; rsh = l.rsh; rw = l.rw; rwn = l.rwn; rq = l.rq; rqv = l.rqv; rfin = l.rfin
+    rbits = l.rbits; rcrc = l.rcrc; rones = l.rones
+    if rarm && bitv
+        if stuff && rones == 0x06                        # drop a stuffed zero
+            rserr = rserr || (b && ract)
+            rones = 0x00
+        else
+            rones = b ? (rones == 0x07 ? rones : rones + 0x01) : 0x00
+            if !ract
+                rsh = (rsh >> 1) | (b ? 0x80000000 : 0x00000000)
+                if (rsh & l.smask) == l.sync
+                    ract = true; rw = 0x00000000; rwn = 0x00; rbits = 0x0000; rcrc = l.crcinit; rones = 0x00
+                end
+            else
+                rcrc = rbits >= (UInt16((md >> 12) & 0x0000000f) << 3) ? crc_bit(rcrc, b, l.crcpoly, false) : rcrc
+                rw = (rw >> 1) | (b ? 0x80000000 : 0x00000000)
+                rwn = rwn + 0x01; rbits = sat16(rbits)
+                if rwn == 0x20
+                    rovf = rovf || rqv
+                    rq = rqv ? rq : rw
+                    rqv = true; rwn = 0x00
+                end
+            end
+        end
+    end
+    if rarm && ract && (ridle >= tmo || se0)             # end of frame
+        ract = false; rarm = false; rdone = true; rcrcok = rcrc == l.crcchk; rfin = rwn != 0x00
+    end
+
+    # ---- buffer port: RX write first, then TX prefetch ----
+    mine_r = UInt8((raddr >> 8) & 0x0003) == id3
+    wreq = (rqv || (rfin && !ract)) && mine_r && free
+    full = raddr >= l.rlim
+    wdata = rqv ? rq : (rw >> ((0x20 - rwn) & 0x1f))
+    mwr = wreq && !full
+    if wreq
+        rovf = rovf || full
+        if rqv
+            rqv = false
+        else
+            rfin = false
+        end
+        raddr = full ? raddr : raddr + 0x0001
+    end
+    mine_t = UInt8((taddr >> 8) & 0x0003) == id3
+    mrd = (tst == 0x01 || tst == 0x02) && !tnv && !l.tcap && !tcrcph && mine_t && free && !wreq
+    maddr = mrd ? (taddr & 0x03ff) : (l.raddr & 0x03ff)
+    taddr = mrd ? taddr + 0x0001 : taddr
+
+    nl = Loom(l.mode, l.pinsel, l.sync, l.smask, l.eop, l.crcpoly, l.crcinit, l.crcchk,
+              tst, taddr, tbits, tskip, tsh, tshn, tnext, tnv, mrd, tcrcph, tcrc, tcnt, thalf, tbit, tlev, tones,
+              tecnt, tp, tn,
+              rarm, ract, rdone, rcrcok, rovf, rserr, raddr, l.rlim, rsh, rw, rwn, rq, rqv, rfin, rbits, rcrc,
+              rcnt, ridle, r, rlev, rones, l.tstart)
+    return nl, LoomMem(mrd, mwr, maddr, wdata)
+end
+
+@inline loom_status(l::Loom) = UInt32(l.tst != 0x00) | (UInt32(l.rarm) << 1) | (UInt32(l.ract) << 2) |
+                               (UInt32(l.rdone) << 3) | (UInt32(l.rcrcok) << 4) | (UInt32(l.rovf) << 5) |
+                               (UInt32(l.rserr) << 6) | (UInt32(l.rbits) << 16)
+
+function loom_read(l::Loom, r::UInt8)
+    return r == 0x08 ? l.mode : r == 0x09 ? l.pinsel :
+           r == 0x0a ? (UInt32(l.taddr) | (UInt32(l.tstart) << 16)) :
+           r == 0x0b ? (UInt32(l.raddr) | (UInt32(l.rlim) << 16)) :
+           r == 0x0c ? l.sync : r == 0x0d ? l.smask : r == 0x0e ? l.eop : r == 0x0f ? loom_status(l) :
+           r == 0x10 ? l.crcpoly : r == 0x11 ? l.crcinit : l.crcchk
+end
+
+# Start a transmit of `nbytes` from buffer word `start`.
+@inline function loom_tx(l::Loom, start::UInt16, nbytes::UInt16)
+    sk = UInt16((l.mode >> 8) & 0x0000000f) << 3
+    return Loom(l.mode, l.pinsel, l.sync, l.smask, l.eop, l.crcpoly, l.crcinit, l.crcchk,
+                0x01, start & 0x03ff, (nbytes & 0x0fff) << 3, sk, 0x00000000, 0x00, l.tnext, false, false, false,
+                l.crcinit, 0x00, false, false, true, 0x00, 0x00, l.tp, l.tn,
+                l.rarm, l.ract, l.rdone, l.rcrcok, l.rovf, l.rserr, l.raddr, l.rlim, l.rsh, l.rw, l.rwn, l.rq, l.rqv,
+                l.rfin, l.rbits, l.rcrc, l.rcnt, l.ridle, l.rprev, l.rlev, l.rones, start & 0x03ff)
+end
+
+# Arm the receiver: frame data from buffer word `start` up to (not including) `lim`. The sync search register starts
+# as ~sync, so it cannot match before enough real bits have come in.
+@inline function loom_rx(l::Loom, start::UInt16, lim::UInt16)
+    return Loom(l.mode, l.pinsel, l.sync, l.smask, l.eop, l.crcpoly, l.crcinit, l.crcchk,
+                l.tst, l.taddr, l.tbits, l.tskip, l.tsh, l.tshn, l.tnext, l.tnv, l.tcap, l.tcrcph, l.tcrc, l.tcnt,
+                l.thalf, l.tbit, l.tlev, l.tones, l.tecnt, l.tp, l.tn,
+                true, false, false, false, false, false, start & 0x03ff, lim & 0x07ff, ~l.sync, 0x00000000, 0x00,
+                0x00000000, false, false, 0x0000, l.rcrc, l.rcnt, l.ridle, l.rprev, l.rlev, 0x00, l.tstart)
+end
+
+# Host register write (global r = 8..18) and state-machine command (MOV LCMD, v).
+function loom_cmd(l::Loom, hw::Bool, r::UInt8, v::UInt32, sc::Bool, sv::UInt16)
+    n = l
+    if sc && bit16(sv, 15)
+        n = loom_tx(n, n.tstart, sv & 0x0fff)
+    elseif sc && bit16(sv, 14)                          # an SM arms the receiver up to the end of that quarter
+        n = loom_rx(n, sv & 0x03ff, (sv & 0x0300) + 0x0100)
+    end
+    if hw
+        mode = r == 0x08 ? v : n.mode; pinsel = r == 0x09 ? v : n.pinsel
+        sync = r == 0x0c ? v : n.sync; smask = r == 0x0d ? v : n.smask; eop = r == 0x0e ? v : n.eop
+        cp = r == 0x10 ? v : n.crcpoly; ci = r == 0x11 ? v : n.crcinit; cc = r == 0x12 ? v : n.crcchk
+        abort_t = r == 0x0f && bit(v, 31); abort_r = r == 0x0f && bit(v, 30)
+        n = Loom(mode, pinsel, sync, smask, eop, cp, ci, cc,
+                 abort_t ? 0x00 : n.tst, n.taddr, n.tbits, n.tskip, n.tsh, n.tshn, n.tnext, n.tnv, n.tcap, n.tcrcph,
+                 n.tcrc, n.tcnt, n.thalf, n.tbit, n.tlev, n.tones, n.tecnt, n.tp, n.tn,
+                 abort_r ? false : n.rarm, abort_r ? false : n.ract, n.rdone, n.rcrcok, n.rovf, n.rserr, n.raddr,
+                 n.rlim, n.rsh, n.rw, n.rwn, n.rq, n.rqv, n.rfin, n.rbits, n.rcrc, n.rcnt, n.ridle, n.rprev, n.rlev,
+                 n.rones, r == 0x0a ? UInt16((v >> 16) & 0x000003ff) : n.tstart)
+        if r == 0x0a && bit(v, 31)
+            n = loom_tx(n, UInt16((v >> 16) & 0x000003ff), UInt16(v & 0x00000fff))
+        elseif r == 0x0b && bit(v, 31)
+            n = loom_rx(n, UInt16(v & 0x000003ff), UInt16((v >> 16) & 0x000007ff))
+        end
+    end
+    return n
 end
 
 # ------------------------------------------------------------------------------------------------------------------
@@ -480,7 +818,7 @@ end
 # ------------------------------------------------------------------------------------------------------------------
 @inline is_imem(a::UInt16) = (a >> 10) == 0x0000
 @inline is_smreg(a::UInt16) = (a >> 6) == 0x0010
-@inline is_glob(a::UInt16) = (a >> 4) == 0x0048
+@inline is_glob(a::UInt16) = (a >> 5) == 0x0024          # 0x480-0x49F
 
 function sm_read(s::SM, r::UInt16)
     return r == 0x0 ? (UInt32(s.en) | (UInt32(s.stalled) << 2) | (UInt32(s.pc) << 8) | (UInt32(s.dly) << 16)) :
@@ -553,6 +891,7 @@ function pw_step(s::Top, i::TopIn)
     miso = bit(h.tsh, 31)
     pins = UInt32(uio) | ((s.pout & 0x00007f00)) | (miso ? 0x00008000 : 0x00000000) | (UInt32(ui) << 16) |
            (s.pout & 0xff000000)
+    epins = UInt32(s.e2 & 0x00ff) | (pins & 0x0000ff00) | (UInt32(s.e2 >> 8) << 16) | (s.pout & 0xff000000)
 
     # ---- host SPI target (mode 0) on ui[7] = CS_n, ui[6] = SCK, ui[5] = MOSI; MISO on uo[7] ----
     cs_n = bit(UInt32(ui), 7); sck = bit(UInt32(ui), 6); mosi = bit(UInt32(ui), 5)
@@ -614,16 +953,17 @@ function pw_step(s::Top, i::TopIn)
 
     # ---- the head state machine ----
     head = s.sm[1]
-    r1 = sm_step(head, s.ir, pins, s.pout, s.time)
+    r1 = sm_step(head, s.ir, s.irb, pins, s.pout, s.time, UInt16(loom_status(s.loom) & 0x0000ffff), s.loom.rbits)
     o = r1[2]
     rbuf = smr ? sm_read(head, pra & 0x000f) : rbuf
 
     # ---- host read data (from the current state; SM registers and program memory come from the prefetch) ----
-    gr = hra & 0x000f
+    gr = hra & 0x001f
     ens = UInt32(s.sm[1].en) | (UInt32(s.sm[2].en) << 1) | (UInt32(s.sm[3].en) << 2) | (UInt32(s.sm[4].en) << 3)
     ens = ((ens << (slot & 0x03)) | (ens >> ((0x04 - (slot & 0x03)) & 0x03))) & 0x0000000f   # ring -> SM order
     gread = gr == 0x0 ? s.pout : gr == 0x1 ? UInt32(s.poe) : gr == 0x2 ? pins : gr == 0x3 ? UInt32(s.od) :
-            gr == 0x4 ? s.time : gr == 0x5 ? PW_ID : gr == 0x6 ? ens : gr == 0x7 ? PW_VERSION : 0x00000000
+            gr == 0x4 ? s.time : gr == 0x5 ? PW_ID : gr == 0x6 ? ens : gr == 0x7 ? PW_VERSION :
+            gr <= 0x12 ? loom_read(s.loom, UInt8(gr)) : 0x00000000
     rdata = is_glob(hra) ? gread : (is_imem(hra) || is_smreg(hra)) ? rbuf : 0x00000000
     tsh = hr ? rdata : tsh
     if hr                                                  # an RX FIFO word is popped only once it is clocked out
@@ -634,12 +974,19 @@ function pw_step(s::Top, i::TopIn)
     stopped3 = !nxt.en
     wr = imw && stopped3
     rd = imr && stopped3
-    maddr = (UInt16(id3) << 8) | (wr ? (pwa & 0x00ff) : rd ? (pra & 0x00ff) : UInt16(nxt.pc))
+    # the fast serial lane uses the slot when its SM is stopped and the host does not
+    lr = loom_step(s.loom, pins, epins, i.m, id3, stopped3 && !imw && !imr)
+    lm = lr[2]
+    maddr = wr ? ((UInt16(id3) << 8) | (pwa & 0x00ff)) : rd ? ((UInt16(id3) << 8) | (pra & 0x00ff)) :
+            (lm.rd || lm.wr) ? lm.addr : ((UInt16(id3) << 8) | UInt16(nxt.pc))
+    mwe = wr || lm.wr
+    mdin = lm.wr ? lm.data : pwd
     rcap = imr
 
     # ---- commit the head, apply SMEN to the whole ring, rotate ----
     gw = hw && is_glob(hwa)
-    gwr = hwa & 0x000f
+    gwr = hwa & 0x001f
+    nloom = loom_cmd(lr[1], gw && gwr >= 0x0008, UInt8(gwr), hwd, o.lcmd, o.lval)
     smen = gw && gwr == 0x6
     nh = sm_commit(head, r1[1], o, slot, hsel, pwa & 0x000f, pwd, popnow, smen, hwd)
     ring = (sm_smen(s.sm[2], (slot + 0x01) & 0x03, smen, hwd), sm_smen(s.sm[3], (slot + 0x02) & 0x03, smen, hwd),
@@ -670,15 +1017,29 @@ function pw_step(s::Top, i::TopIn)
     poe8 = UInt8(poe & 0x000000ff)
 
     # ---- outputs (pad outputs are registered: they come from the current state) ----
-    p8 = UInt8(s.pout & 0x000000ff)
-    uio_out = p8 & ~s.od
-    uio_oe = (s.poe & ~s.od) | (~p8 & s.od)
-    uo = UInt8((s.pout >> 8) & 0x0000007f) | (miso ? 0x80 : 0x00)
+    po = pad_out(s)
+    uo = po[1]; uio_out = po[2]; uio_oe = po[3]
 
     nhst = Host(sck, phase, bitc, cmd, addr, sh, tsh, rbuf, rcap, ppop, npw, npwa, npwd, npr, npra, npp)
-    ns = Top(ring, (slot + 0x01) & 0x03, i.m, nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, pout, poe8, od,
-             s.time + 0x00000001)
-    return ns, TopOut(uo, uio_out, uio_oe, wr, maddr, pwd)
+    ns = Top(ring, (slot + 0x01) & 0x03, i.m, ~i.m, nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, i.ein, s.e1, pout,
+             poe8, od, s.time + 0x00000001, nloom)
+    return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin)
+end
+
+# Pad outputs from the state. While the lane transmits it drives its P (and N) pins, overriding the state machines.
+function pad_out(s::Top)
+    l = s.loom
+    lact = l.tst >= 0x02
+    ppin = UInt8(l.pinsel & 0x0000001f); npin = UInt8((l.pinsel >> 5) & 0x0000001f); nen = bit(l.pinsel, 10)
+    ovm = lact ? ((0x00000001 << ppin) | (nen ? 0x00000001 << npin : 0x00000000)) : 0x00000000
+    ovv = (l.tp ? 0x00000001 << ppin : 0x00000000) | ((nen && l.tn) ? 0x00000001 << npin : 0x00000000)
+    padout = (s.pout & ~ovm) | (ovv & ovm)
+    padoe = s.poe | ((lact && bit(l.pinsel, 11)) ? UInt8(ovm & 0x000000ff) : 0x00)
+    p8 = UInt8(padout & 0x000000ff)
+    uio_out = p8 & ~s.od
+    uio_oe = (padoe & ~s.od) | (~p8 & s.od)
+    uo = UInt8((padout >> 8) & 0x0000007f) | (bit(s.host.tsh, 31) ? 0x80 : 0x00)
+    return uo, uio_out, uio_oe
 end
 
 # SMEN on a ring stage that is not executing: enable bit and divider phase reset only.

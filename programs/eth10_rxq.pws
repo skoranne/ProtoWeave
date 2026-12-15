@@ -1,0 +1,22 @@
+; Receive queue for the fast serial lane (10BASE-T frames, or any lane protocol).
+; Arms the lane's receiver into SM3's quarter of the program SRAM (buffer words 0x300-0x3FF, 1 KB; SM3 must be
+; stopped), and for every frame pushes two words into the RX FIFO: the frame length in bits (after the sync word),
+; then the lane status (bit 3 done, bit 4 CRC good, bit 5 overflow, bit 6 stuffing error). It re-arms when the host
+; pushes any word into the TX FIFO, after reading the frame out of the buffer.
+.program eth10_rxq
+.define BUF 0x300
+.wrap_target
+arm:    set x, BUF
+        set y, 1
+        shl y, 14                   ; 0x4000: arm the receiver at buffer word x (to the end of that quarter)
+        or x, y
+        mov lcmd, x
+wait:   mov z, lstat
+        tst z, 8                    ; frame done?
+        jmp z, wait
+        mov isr, llen
+        push
+        mov isr, lstat
+        push
+        pull                        ; the host has read the frame
+.wrap
