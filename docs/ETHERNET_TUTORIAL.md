@@ -351,5 +351,6 @@ in `tools/pwhost.py` loads it, and `tools/pweth10.py` works unchanged on top.
 ## 12. Property checking
 
 To check properties of these programs (the transmitter's bit time, the receive queue's FIFO protocol) from the ISA
-semantics in Lean down to the gate-level netlist, see [FORMAL.md](FORMAL.md), which uses the same programs as its
-examples.
+semantics in Lean to the RTL, see [FORMAL.md](FORMAL.md): Lean theorems on the program, tick-exact conformance with
+the Julia golden model, replay on the RTL, and program-independent RTL invariants proved with SymbiYosys. The RTL to
+gate-level step is still checked by simulation (trace replay); the formal equivalence proof does not finish yet.

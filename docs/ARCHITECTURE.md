@@ -46,7 +46,8 @@
 - **Duplicated instruction register.** `ir` drives the whole decode and operand logic, so its bits have the largest
   fan-out in the design; after the fast lane was added, the buffer chains on `ir[0]` were the only failing paths.
   A second copy, `irb`, is stored inverted (synthesis cannot merge it with `ir`) and feeds the operand field of IN,
-  OUT, MOV and ALU. See `tools/timing/README.md` for the timing prediction that found and checked this.
+  OUT, MOV and ALU. A third copy of bits 0-4, `irc` (reset 0x1f), feeds the JMP target, the SET immediate and the
+  WAIT / PIN index. See `tools/timing/README.md` for the timing prediction that found and checked this.
 - Datapath: 16-bit X/Y/Z/ISR/OSR and FIFOs (4 x 16 bit per direction), 32-bit CRC and TIME.
 - **Fast serial lane** (next section): a bit-level transmitter and receiver at the full clock rate, beside the ring.
 

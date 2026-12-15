@@ -4,8 +4,6 @@ namespace ProtoWeave
 
 -- ============================================================================================ UART 8N1 (uart_tx)
 
-/-- Ticks per bit of programs/uart_tx.pws (each bit is an instruction with delay 7, or two with 0 + 6). -/
-def uartT : Nat := 8
 
 def uartWaveF (b : Nat) : Bool := uartWave 96 b == uartExpected uartT uartT b 96
 -- uartWave: 16 kernel-checked chunks of 16 bytes

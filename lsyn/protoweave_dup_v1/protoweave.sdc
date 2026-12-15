@@ -1,0 +1,31 @@
+# ProtoWeave timing constraints for LibreLane (PNR_SDC_FILE and SIGNOFF_SDC_FILE).
+#
+# - Every protocol input (ui_in, uio_in) and the host SPI port (ui_in[7:5]) goes through a 2-flop synchroniser
+#   inside pw_core: they are asynchronous to clk by design. A set_max_delay keeps their routes short and
+#   deterministic, so the synchroniser sees them within one period.
+# - The outputs (uo_out, uio_out, uio_oe) come from registers through the pin-merge logic. The output delay models
+#   the Tiny Tapeout output mux and pad path (about 10 ns round trip; outputs up to about 66 MHz).
+# - rst_n is synchronous (sampled on clk) and gets a normal input delay.
+
+set clk_port [get_ports $::env(CLOCK_PORT)]
+create_clock $clk_port -name clk -period $::env(CLOCK_PERIOD)
+set period $::env(CLOCK_PERIOD)
+
+set_clock_uncertainty 0.25 [get_clocks clk]
+set_clock_transition 0.15 [get_clocks clk]
+set_timing_derate -early 0.95
+set_timing_derate -late 1.05
+
+# asynchronous inputs: no input delay (no clock relationship), only a bounded pad-to-flop delay
+set async_in [get_ports {ui_in[*] uio_in[*]}]
+set_max_delay [expr {0.5 * $period}] -from $async_in -ignore_clock_latency
+
+# synchronous control inputs
+set_input_delay [expr {0.25 * $period}] -clock clk [get_ports {rst_n ena}]
+
+# outputs: 30 % of the period is left to the chip-level output path
+set_output_delay [expr {0.30 * $period}] -clock clk [get_ports {uo_out[*] uio_out[*] uio_oe[*]}]
+
+set_driving_cell -lib_cell sg13cmos5l_buf_4 -pin X [all_inputs]
+set_load 0.006 [all_outputs]
+set_max_fanout $::env(MAX_FANOUT_CONSTRAINT) [current_design]

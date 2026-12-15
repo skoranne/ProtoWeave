@@ -4,8 +4,8 @@
 #   equiv_make pairs the registers by name (synthesis keeps the RTL register names), equiv_simple proves each
 #   paired signal from its fan-in cone, equiv_induct proves the remaining ones together by induction over the
 #   register pairing, equiv_status -assert fails if any pair is unproven.
-# The SRAM macro is a black box in both (its pins are compared, so the address, data, write enable it gets are
-# checked too). Standard cells are read with their logic functions from the liberty file.
+# The SRAM macro is cut out of both (cut_sram.py): its read data becomes one shared free input and the pins it
+# receives (address, data, write / read / macro enable, delay, bit mask) become compared outputs. Standard cells are read with their logic functions from the liberty file.
 #
 #   formal/yosys/run_equiv.sh <netlist.nl.v> [liberty.lib]
 #   PDK_ROOT must point at the PDK (…/ihp-sg13/versions/<hash>), or pass the liberty file.
@@ -17,15 +17,18 @@ here="$(cd "$(dirname "$0")" && pwd)"; root="$here/../.."
 nl="$(realpath "$1")"
 lib="${2:-${PDK_ROOT:-}/ihp-sg13cmos5l/libs.ref/sg13cmos5l_stdcell/lib/sg13cmos5l_stdcell_typ_1p20V_25C.lib}"
 mkdir -p "$here/build"
+python3 "$here/cut_sram.py" "$root/src/project.v" "$here/build/project_cut.v"
+python3 "$here/cut_sram.py" "$nl" "$here/build/netlist_cut.v"
 cat > "$here/build/equiv.ys" <<YS
 # gold: the RTL, flattened (registers keep their names: core.__st_<k>)
-read_verilog -sv $root/src/sram_bb.v $root/src/project.v $root/src/pw_core.v
+read_verilog -sv $here/build/project_cut.v $root/src/pw_core.v
 hierarchy -top tt_um_jxls_protoweave
 proc; flatten; opt_clean
+splitnets tt_um_jxls_protoweave      # internal buses into bits, named like the netlist's: \core.__st_36[0]
 rename tt_um_jxls_protoweave gold
-# gate: the netlist; the cells with their logic functions from liberty, flattened into it (the SRAM stays a box)
+# gate: the netlist; the cells with their logic functions from liberty, flattened into it
 read_liberty -ignore_miss_func $lib
-read_verilog $nl
+read_verilog $here/build/netlist_cut.v
 flatten tt_um_jxls_protoweave; opt_clean
 rename tt_um_jxls_protoweave gate
 async2sync

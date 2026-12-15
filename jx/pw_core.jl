@@ -150,6 +150,8 @@ struct Top
     ir::UInt32         # registered SRAM output: the instruction of the head SM
     irb::UInt32        # a second copy, stored inverted (~ir) so synthesis keeps it apart: it feeds the operand
                        # field of IN / OUT / MOV / ALU (shift counts, source selects), splitting the fanout of ir
+    irc::UInt8         # a third copy of bits 0-4 (reset to 0x1f, unlike ir, so synthesis keeps it apart): the
+                       # low operand bits of JMP (target), WAIT and PIN (pin index) and SET (immediate)
     host::Host
     s1::UInt16         # first synchroniser stage {ui_in, uio_in}
     s2::UInt16         # second stage
@@ -198,7 +200,7 @@ loom_reset() = Loom(0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 
                     0x00, false, false, false, 0x00, 0x00, false, false,
                     false, false, false, false, false, false, 0x0000, 0x0000, 0x00000000, 0x00000000, 0x00,
                     0x00000000, false, false, 0x0000, 0x00000000, 0x0000, 0x0000, false, false, 0x00, 0x0000)
-top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, 0xffffffff, host_reset(), 0x0000, 0x0000, 0x0000, 0x0000,
+top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, 0xffffffff, 0x1f, host_reset(), 0x0000, 0x0000, 0x0000, 0x0000,
                   0x00000000, 0x00,
                   0x00, 0x00000000, loom_reset())
 
@@ -290,7 +292,7 @@ end
     SM(en, valid, stalled, pc, dly, divcnt, divacc, x, y, z, isr, isrc, osr, osrc, crc, fz, fc, s.tx, s.rx, s.divint,
        s.divfrac, s.pinctrl, s.wrap, s.emisc, s.shiftctrl, s.crcpoly, s.crcmsb, s.crcchk)
 
-function sm_step(s::SM, ins::UInt32, insb::UInt32, pins::UInt32, pout::UInt32, time::UInt32, lstat::UInt16, llen::UInt16)
+function sm_step(s::SM, ins::UInt32, insb::UInt32, insc::UInt8, pins::UInt32, pout::UInt32, time::UInt32, lstat::UInt16, llen::UInt16)
     nop = SMOut(0x00000000, 0x00000000, 0x00000000, 0x00000000, false, 0x0000, false, false, 0x0000)
     # ---- clock divider ----
     tick = s.divcnt == 0x0000
@@ -327,6 +329,7 @@ function sm_step(s::SM, ins::UInt32, insb::UInt32, pins::UInt32, pout::UInt32, t
     dl = UInt8((ins >> 16) & 0x1f)
     f = UInt16(ins & 0x0000ffff)
     fb = UInt16(~insb & 0x0000ffff)                 # the same field from the duplicate register
+    fl = (f & 0xffe0) | UInt16(insc & 0x1f)         # bits 0-4 from the third copy (JMP, WAIT, SET, PIN)
     seqpc = s.pc == wrap_top ? wrap_bottom : s.pc + 0x01
 
     in_pins = UInt16(rotr32(pins, in_base) & 0x0000ffff)
@@ -346,7 +349,7 @@ function sm_step(s::SM, ins::UInt32, insb::UInt32, pins::UInt32, pout::UInt32, t
 
     if op == 0x00                                   # JMP cond, target
         cond = (f >> 12) & 0x000f
-        tgt = UInt8(f & 0x00ff)
+        tgt = UInt8(fl & 0x00ff)
         take = cond == 0x0 ? true :
                cond == 0x1 ? x == 0x0000 :
                cond == 0x2 ? x != 0x0000 :
@@ -370,7 +373,7 @@ function sm_step(s::SM, ins::UInt32, insb::UInt32, pins::UInt32, pout::UInt32, t
         pol = bit16(f, 15)
         rel = bit16(f, 13)
         tmo = bit16(f, 12)
-        idx = UInt8(f & 0x001f)
+        idx = UInt8(fl & 0x001f)
         pval = bit(rel ? rotr32(pins, in_base) : pins, idx)
         if pval == pol
             fc = tmo ? false : fc
@@ -481,7 +484,7 @@ function sm_step(s::SM, ins::UInt32, insb::UInt32, pins::UInt32, pout::UInt32, t
         end
     elseif op == 0x07                               # SET dst, imm13
         dst = (f >> 13) & 0x0007
-        imm = f & 0x1fff
+        imm = fl & 0x1fff
         if dst == 0x0
             wsel = 0x01; wdata = imm; wbase = set_base; wcount = set_count
         elseif dst == 0x1
@@ -495,7 +498,7 @@ function sm_step(s::SM, ins::UInt32, insb::UInt32, pins::UInt32, pout::UInt32, t
         end
     elseif op == 0x08                               # PIN kind, pin, value (absolute pin index)
         kind = (f >> 14) & 0x0003
-        p = UInt8(f & 0x001f)
+        p = UInt8(fl & 0x001f)
         wbase = p; wcount = 0x01
         wsel = kind == 0x1 ? 0x02 : 0x01
         wdata = kind == 0x2 ? (bit(pout, p) ? 0x0000 : 0x0001) : (bit16(f, 8) ? 0x0001 : 0x0000)
@@ -953,7 +956,7 @@ function pw_step(s::Top, i::TopIn)
 
     # ---- the head state machine ----
     head = s.sm[1]
-    r1 = sm_step(head, s.ir, s.irb, pins, s.pout, s.time, UInt16(loom_status(s.loom) & 0x0000ffff), s.loom.rbits)
+    r1 = sm_step(head, s.ir, s.irb, s.irc, pins, s.pout, s.time, UInt16(loom_status(s.loom) & 0x0000ffff), s.loom.rbits)
     o = r1[2]
     rbuf = smr ? sm_read(head, pra & 0x000f) : rbuf
 
@@ -1021,7 +1024,7 @@ function pw_step(s::Top, i::TopIn)
     uo = po[1]; uio_out = po[2]; uio_oe = po[3]
 
     nhst = Host(sck, phase, bitc, cmd, addr, sh, tsh, rbuf, rcap, ppop, npw, npwa, npwd, npr, npra, npp)
-    ns = Top(ring, (slot + 0x01) & 0x03, i.m, ~i.m, nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, i.ein, s.e1, pout,
+    ns = Top(ring, (slot + 0x01) & 0x03, i.m, ~i.m, UInt8(i.m & 0x0000001f), nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, i.ein, s.e1, pout,
              poe8, od, s.time + 0x00000001, nloom)
     return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin)
 end

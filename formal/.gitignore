@@ -1,0 +1,6 @@
+lean/.lake/
+yosys/build/
+yosys/pw_core_*/
+yosys/kind/
+build/
+lean_traces.txt

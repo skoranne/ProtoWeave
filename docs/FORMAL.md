@@ -30,7 +30,7 @@ controllers. Everything lives under `formal/`.
 | ② predicates at real speed | the Lean predicates re-implemented in Julia, random bytes, real dividers | testing | the Julia re-implementation of the predicates |
 | ③ golden model ↔ RTL | the recorded runs replayed on `src/pw_core.v`, all outputs every clock | testing (the RTL is generated from the same model by JuliaXLS) | Icarus Verilog |
 | ④ RTL invariants | SymbiYosys, `abc pdr` (unbounded proof) | proof, any program / SRAM / pins | Yosys front end, ABC; register identification (checked: see below) |
-| ⑤ RTL ↔ gates | Yosys `equiv_make / equiv_simple / equiv_induct` | proof, all reachable and unreachable states paired by register | Yosys, the liberty cell functions |
+| ⑤ RTL ↔ gates | Yosys `equiv_make / equiv_simple / equiv_induct` | proof, all states paired by register (does not finish yet on the full top; see Step 7) | Yosys, the liberty cell functions |
 
 Not covered: timing (STA does that), the SRAM macro and the pads (black boxes), the host SPI port protocol, the fast
 serial lane, multi-SM interaction, clock-divider fractions (the Lean model runs at divider 1; the dividers are
@@ -200,7 +200,8 @@ run, which drives `src/pw_core.v` and compares `uo`, `uio_out`, `uio_oe`, `mwe`,
 ## Step 6: invariants of the RTL for any program
 
 ```
-podman run --rm -v $PWD:/w:z -w /w ghcr.io/librelane/librelane:3.1.0rc1 formal/yosys/run_props.sh inv quiet reach
+podman run --rm -v $PWD:/w:z -v /lib64:/lib64:ro -w /w ghcr.io/librelane/librelane:3.1.0rc1 \
+    bash -c 'PATH=/w/bin:$PATH formal/yosys/run_props.sh inv quiet'    # quiet needs z3 on PATH: see run_props.sh
 ```
 
 `formal/yosys/gen_harness.py` appends assertions to a copy of `src/pw_core.v` (inside the module, so they can name
@@ -213,14 +214,15 @@ proofs hold for any program, any SRAM contents, any pin activity.
 | | Property | Task |
 |---|---|---|
 | P1 | the duplicated instruction register always holds the complement of `ir` | inv |
+| P1c | the low-bit copy `irc` equals `ir[4:0]` after the first clock out of reset (skipped on RTL without it) | inv |
 | P2 | the barrel slot advances by one every clock: each SM steps exactly once every 4 clocks | inv |
 | P3 | TIME counts every clock | inv |
 | P5 | the program SRAM is written only in the quarter of the SM whose fetch slot this is, and only while that SM is stopped (host program writes and lane frame writes alike) | inv |
 | P6 | in reset the chip drives no pin and writes nothing | inv |
 | P4 | with the host port idle (CS_n high) the chip is inert: no SRAM write, `uio_oe = 0`, `uo = 0`, and every register except the synchronisers, TIME, the instruction registers, the slot and the fast-lane receiver's line monitors stays at its reset value | quiet |
-| | reachability: an SRAM write does happen (P5 is not vacuous) | reach (expects a counterexample) |
 
-All are proved with ABC's PDR, an unbounded proof (not a bounded check). The register guesses are checked by the
+All are unbounded proofs (not bounded checks): `inv` with ABC's PDR, `quiet` by k-induction with z3 (or `quiet_pdr`
+with PDR, slower). The register guesses are checked by the
 proofs themselves: had the harness picked the wrong register for, say, the run flag in P5, the proof would fail.
 After regenerating the RTL the numbering may change: `gen_harness.py` re-finds the registers; the P4 exceptions
 (`PW_FREE`) can be re-found with `formal/yosys/discover_free.sh` (BMC with z3; each counterexample names a register
@@ -240,6 +242,12 @@ compared too. `equiv_make` pairs the flip-flops by name (synthesis keeps the RTL
 proves each paired signal from its fan-in cone, `equiv_induct` proves the rest by induction, and
 `equiv_status -assert` fails if anything is unproven. Run it on the netlist after every synthesis change; the
 post-layout netlist adds buffers, clock tree and fillers, which this step does not cover (LVS does).
+
+Status (December 2026): on the 3045-flip-flop synthesis netlist, `equiv_simple` proves most signals but leaves
+3631 `$equiv` cells unproven, and `equiv_induct` over the whole top had not finished after 3 hours, so this step is
+not yet a working gate. Until it is (per-SM partitioning or a SAT-sweeping tool such as ABC `cec` on the
+combinational cut are the next things to try), the gate-level check is simulation: `jx/trace_equiv.jl` replays the
+37 golden-model traces (5.3 M clocks) on the netlist, and the cocotb suite runs on the post-layout netlist.
 
 ## Recipe: adding a new protocol
 
@@ -263,14 +271,13 @@ Measured on an Apple M-series laptop (Lean, Julia) and the 48-core build server 
 | Step | Command | Result | Time |
 |---|---|---|---|
 | ① | `python3 formal/gen_lean_programs.py` | 7 programs | < 1 s |
-| ① | `cd formal/lean && lake build` | all theorems kernel-checked, no `sorry`, no `native_decide` | LEANTIME |
+| ① | `cd formal/lean && lake build` | all theorems kernel-checked, no `sorry`, no `native_decide` | 2 min 43 s clean (18 CPU-min, 8 cores) |
 | ① | `lake exe pwtrace` | 768 traces (256 UART, 256 SPI, 256 I2C) | < 1 s |
 | ② | `julia formal/julia/lean_conformance.jl formal/lean_traces.txt` | uart 256/256, spi 256/256, i2c 256/256 tick-exact; at real dividers: UART 40-byte stream decoded, SPI 24/24 random 1-4 byte transactions, I2C 6/6 | 10 s + 3 s (plus compile) |
-| ③ | `replay_rtl.jl` + `run.sh` | REPLAYRES | REPLAYTIME |
-| ④ | `run_props.sh inv` | P1, P2, P3, P5, P6 proved (PDR) | 41 s |
-| ④ | `run_props.sh quiet` | QUIETRES | QUIETTIME |
-| ④ | `run_props.sh reach` | REACHRES | REACHTIME |
-| ⑤ | `run_equiv.sh` (LibreLane synthesis netlist of this RTL, 3045 flip-flops) | EQUIVRES | EQUIVTIME |
+| ③ | `replay_rtl.jl` + `run.sh` | 55 test benches, 3,061,616 clocks, 0 mismatches | 16 min |
+| ④ | `run_props.sh inv` | P1, P1c, P2, P3, P5, P6 proved (PDR) | 17 s |
+| ④ | `run_props.sh quiet` | P4 proved (k-induction, z3) | 13 s |
+| ⑤ | `run_equiv.sh` (LibreLane synthesis netlist of this RTL, 3045 flip-flops) | not finished: `equiv_simple` leaves 3631 of the paired signals unproven and `equiv_induct` had not finished after 3 h (see Step 7) | > 3 h |
 
 Per-theorem kernel cost (16 bytes per chunk, one core): UART waveform about 3 s, idle-forever about 3 s, two-byte
 waveforms about 5 s, SPI about 7 s, I2C about 20 s per chunk.

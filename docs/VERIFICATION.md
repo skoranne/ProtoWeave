@@ -73,7 +73,8 @@ clock. Traces longer than 1.5 M clocks (the nominal-timing link-pulse runs) are 
 covered by the time-scaled runs and the RTL test.
 
 Result: **37 traces (all testsets, including USB, link pulses and the fast lane), 5,266,396 clock cycles, 0
-mismatches.**
+mismatches**, on the RTL with the duplicated instruction register and again on the RTL with the third low-bit copy
+(`irc`).
 
 ## 3. cocotb (RTL and gate level): `test/test.py`
 

@@ -58,4 +58,7 @@ theorem all256 (f : Nat → Bool) (h : ∀ k, k < 16 → chunk f (16 * k) = true
   rw [he] at hc
   exact hc
 
+/-- Ticks per bit of programs/uart_tx.pws (each bit is an instruction with delay 7, or two with 0 + 6). -/
+def uartT : Nat := 8
+
 end ProtoWeave

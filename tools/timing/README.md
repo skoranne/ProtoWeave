@@ -64,13 +64,15 @@ instruction register duplicated).
 |---|---|---|---|---|
 | base | +9.65 | +1.62 | +1.62 | **+1.73** |
 | lane | +3.44 | -7.98 | -0.55 | **-0.83** (run 1), **-1.28** (run 2, post-GRT repair) |
-| dup | +4.11 | -6.85 | +0.08 | see below |
+| dup | +4.11 | -6.85 | +0.08 | **-1.35** (B: buffers kept), **-3.99** (A: `DESIGN_REPAIR_REMOVE_BUFFERS`) |
+| lowcopy | | | | **-2.76** (C: flow of B), **-3.15** (D: ABC without `buffer -c`) |
 
 - The mean wire load is far too optimistic; the q90 table with resizer repair lands within 0.1-0.7 ns of the routed
   result for both reference designs. Calibrated on `base`, it predicted `lane`'s failure before the run.
 - Removing the synthesis buffers and rebuilding the trees before placement (`rebuffer` mode) predicts worse results
   (`dup`: -3.88 ns with repair). That mode cannot see placement, so it is the pessimistic bound for the flow setting
-  `DESIGN_REPAIR_REMOVE_BUFFERS`; the A/B hardening runs below settle it.
+  `DESIGN_REPAIR_REMOVE_BUFFERS`. The A/B runs settle it: with buffer removal (A) the routed slack is -3.99 ns, 0.1 ns
+  from the rebuffer prediction (-3.88); keeping the synthesis buffers (B) gives -1.35 ns. The flow keeps them.
 
 **Pareto of the violations.** Post-route `lane`: all 15 (run 1) and 18 (run 2) violating paths start at bit 0 of the
 instruction register (`ir`, the registered SRAM output). Its synthesis buffering is a chain: a `buf_1` driving nine
@@ -81,3 +83,36 @@ rest: before repair, the long paths dominate; the resizer fixes those and leaves
 The fix, in `jx/pw_core.jl`: a second copy of the instruction register, `irb`, stored inverted so synthesis cannot
 merge it with `ir`; it feeds the operand field of IN, OUT, MOV and ALU (shift counts, source and destination
 selects), which halves the load on each `ir` bit. Prediction `lane` -0.55 ns -> `dup` +0.08 ns.
+
+**Result of the duplication (run B, post-route).** WNS -1.35 ns (lane run 2: -1.28 ns), TNS
+-27.5 ns, 61 violating paths. The prediction (+0.08 ns) was 1.4 ns optimistic. The Pareto has not changed: 59 of the
+61 paths, 99.3 % of the TNS, still start at `ir[0]` (the flip-flop whose D input is SRAM output bit 0), through the
+same buffer chain. `irb` took the IN/OUT/MOV/ALU operand loads, but bit 0 also feeds the JMP target, the SET
+immediate, the WAIT / PIN pin index and the delay / side-set decode, so its chain is still long. Next steps: give
+the low operand bits (0-4) their own copies for JMP / SET / WAIT / PIN, or let synthesis build balanced fan-out
+trees for `ir` instead of chains.
+
+**Both next steps tried (runs C and D, post-route, slow corner).** `lowcopy`: a third copy `irc` of `ir[4:0]`
+(reset 0x1f so synthesis keeps it apart) feeds the JMP target, SET immediate and WAIT / PIN index
+(`jx/pw_core.jl`; golden model 130/130, trace equivalence 37 traces, 5,266,396 cycles, 0 mismatches).
+
+| run | RTL | synthesis | WNS | TNS | violating | hold WNS | DRC / LVS / antenna |
+|---|---|---|---|---|---|---|---|
+| B | dup | DELAY 4 (`buffer -c -N 10`) | -1.35 | -27.5 | 61 | ok | 0 / 0 / 0 |
+| C | lowcopy | as B | -2.76 | -107.5 | 124 | +0.13 | 0 / 0 / 0 |
+| D | lowcopy | `src/abc_delay4_nobuf.abc`: DELAY 4 without `buffer -c`; OpenROAD builds the fan-out trees after placement | -3.15 | -200.8 | 120 | +0.11 | 0 / 0 / 0 |
+
+- The copy worked for what it targeted: no violating path starts at `ir` any more in C or D.
+- The no-chain synthesis (D) is worse, like run A: the placer-stage repair builds its trees from `buf_1` cells
+  driving 17 loads (0.9-1.3 ns slew), so trees are no better than ABC's chains here. The flow keeps the B setting;
+  the script stays in `src/` for reference.
+- **The real limiter is now visible: every one of the worst paths ends at the SRAM** (all 42 of its data / address /
+  enable inputs: 32 `A_DIN` + 8 `A_ADDR` + `A_WEN` / `A_REN`). In C the worst starts at the fast lane's `pinsel`
+  register (`__st_47`, RX pin select [20:16]); in D at a ring SM field. The cone, all in one clock (`loom_step` in
+  `jx/pw_core.jl`): RX pin select (32:1 mux) -> line decoder -> word assembly (`rw`, `rwn`, `rqv`) -> write request
+  -> SRAM address mux and the variable shift `rw >> (32 - rwn)` -> `A_DIN`. Arrival 24.4 ns against 21.6 ns
+  required (the SRAM's setup is 0.47 ns). With ir off the critical list the placement-dependent spread between runs
+  (B -1.35 vs C -2.76 on near-identical logic) is about 1.5 ns, so B was partly luck.
+- Next fix (architecture, not synthesis): register the lane's buffer write: drive the SRAM write from the word
+  already in `rq` / `rqv` at the start of the clock (one clock later than now; the lane has a 4-clock slot anyway)
+  and register the selected RX pin bit. That cuts the cone at the SRAM.

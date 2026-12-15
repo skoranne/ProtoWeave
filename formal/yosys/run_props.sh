@@ -1,8 +1,10 @@
 #!/usr/bin/env bash
 # Program-independent invariants of the generated core src/pw_core.v, proved with SymbiYosys (k-induction).
-#   formal/yosys/run_props.sh [task ...]        tasks: inv quiet reach (default: inv quiet)
-# Needs yosys + sby (engines: abc pdr / bmc3, built into yosys-abc; the librelane container has them):
-#   podman run --rm -v $PWD:/w:z -w /w ghcr.io/librelane/librelane:3.1.0rc1 formal/yosys/run_props.sh
+#   formal/yosys/run_props.sh [task ...]        tasks: inv quiet quiet_pdr (default: inv quiet)
+# Needs yosys + sby (the librelane container has them). inv / quiet_pdr use ABC's PDR (built in); quiet uses
+# smtbmc with z3, which the container lacks: put a z3 on PATH, e.g. a host binary plus the host's /lib64:
+#   podman run --rm -v $PWD:/w:z -v /lib64:/lib64:ro -w /w ghcr.io/librelane/librelane:3.1.0rc1 \
+#       bash -c 'PATH=/w/bin:$PATH formal/yosys/run_props.sh'        # /w/bin/z3: wrapper around the host z3
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 gen_harness.py ../../src/pw_core.v build/pw_core_formal.v
