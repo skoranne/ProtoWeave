@@ -66,6 +66,7 @@ instruction register duplicated).
 | lane | +3.44 | -7.98 | -0.55 | **-0.83** (run 1), **-1.28** (run 2, post-GRT repair) |
 | dup | +4.11 | -6.85 | +0.08 | **-1.35** (B: buffers kept), **-3.99** (A: `DESIGN_REPAIR_REMOVE_BUFFERS`) |
 | lowcopy | | | | **-2.76** (C: flow of B), **-3.15** (D: ABC without `buffer -c`) |
+| sramreg | | | | **-0.63** (E: flow of B), **-0.44** (F: placement density 50 %); at 22 ns **+1.56** (J) |
 
 - The mean wire load is far too optimistic; the q90 table with resizer repair lands within 0.1-0.7 ns of the routed
   result for both reference designs. Calibrated on `base`, it predicted `lane`'s failure before the run.
@@ -116,3 +117,43 @@ trees for `ir` instead of chains.
 - Next fix (architecture, not synthesis): register the lane's buffer write: drive the SRAM write from the word
   already in `rq` / `rqv` at the start of the clock (one clock later than now; the lane has a 4-clock slot anyway)
   and register the selected RX pin bit. That cuts the cone at the SRAM.
+
+**The SRAM-write fix (runs E and F).** `loom_step` now decides each buffer access from the lane state at the start
+of the clock (`l.rqv`, `l.rq`, `l.rfin`, `l.raddr`, `l.tst`, `l.tnv`, `l.tcrcph`, `l.taddr`); a word completed in
+this clock is written in a later slot, and the last partial word is right-aligned into `rw` at the end of the
+frame, so the variable shift is no longer in front of the SRAM. The RX pin bit was left unregistered: once the SRAM
+was off the cone it no longer mattered. Golden model 130/130, compiler 90/90, cocotb RTL 9/9, trace equivalence
+37 traces / 5,266,396 cycles / 0 mismatches, RTL invariants (P1-P6) proved.
+
+| run | RTL | setting | WNS | TNS | violating | hold WNS | DRC / LVS / antenna |
+|---|---|---|---|---|---|---|---|
+| E | sramreg | flow of B | -0.63 | -6.67 | 17 | +0.12 | 0 / 0 / 0 |
+| F | sramreg | `PL_TARGET_DENSITY_PCT` 50 | -0.44 | -1.47 | 5 | +0.10 | 0 / 0 / 1 |
+
+No violating path ends at the SRAM any more. The worst paths (both runs) start at a 17-bit ring register
+(`__st_135`) and end in a 32-bit register (`__st_105`), about 30 cells deep, and **carry two hold-fix delay cells
+(`dlygate4sd3`, about 0.63 ns each)**: the netlist has 4860 of them. The hold repair margins (0.15 ns placement,
+0.12 ns after global routing) put delay on the start of nets whose other branches are setup-critical. Next runs:
+smaller hold margins (G: 0.05 / 0.05, H: 0.10 / 0.08, both at density 50 %).
+
+At the slow corner the chip already runs at 1 / 20.44 ns = 48.9 MHz, above the 40 MHz the 10BASE-T lane needs.
+
+**Flow settings (runs G-J, all sramreg RTL).**
+
+| run | density | hold margins (pl / grt) | clock | WNS | TNS | violating | hold WNS | wirelength (um) | hold cells |
+|---|---|---|---|---|---|---|---|---|---|
+| E | 55 % | 0.15 / 0.12 | 20 ns | -0.63 | -6.67 | 17 | +0.12 | 1,772,499 | 4860 |
+| F | 50 % | 0.15 / 0.12 | 20 ns | -0.44 | -1.47 | 5 | +0.10 | 1,798,259 | |
+| G | 50 % | 0.05 / 0.05 | 20 ns | -1.08 | -23.1 | 35 | +0.001 | | 2856 |
+| H | 50 % | 0.10 / 0.08 | 20 ns | -1.24 | -12.0 | 36 | +0.07 | | 3592 |
+| I | 60 % | 0.15 / 0.12 | 20 ns | -0.92 | -7.67 | 22 | +0.14 | 1,674,701 | 4921 |
+| **J** | 50 % | 0.15 / 0.12 | **22 ns** | **+1.56** | 0 | 0 | +0.10 | 1,798,259 | |
+
+- Smaller hold margins remove hold cells (and take them off the worst path) but setup gets worse, and G leaves no
+  hold margin. Placement noise between runs is about +-0.5 ns.
+- Higher placement density shortens the wiring (-6 % from 50 to 60 %) but slack falls: the worst paths are about
+  110 cells deep, dominated by cell delay, and dense placement leaves the resizer less room.
+- The remaining limiter is the head state machine's execute step (pc / delay counter -> next state, one clock).
+  Each SM steps once every 4 clocks, so splitting the step over two barrel slots would recover 50 MHz; that is an
+  architecture change. The shipped setting is J: 22 ns, density 50 %; DRC 0, LVS clean, hold met, 1 antenna
+  warning.

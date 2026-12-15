@@ -701,6 +701,30 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
     rarm = l.rarm; ract = l.ract; rdone = l.rdone; rcrcok = l.rcrcok; rovf = l.rovf; rserr = l.rserr
     raddr = l.raddr; rsh = l.rsh; rw = l.rw; rwn = l.rwn; rq = l.rq; rqv = l.rqv; rfin = l.rfin
     rbits = l.rbits; rcrc = l.rcrc; rones = l.rones
+
+    # ---- buffer port: RX write first, then TX prefetch ----
+    # Decided from the state at the start of the clock only, so the SRAM address, data and enables come from
+    # registers through a few gates (they used to depend on this clock's receive decode, the longest path on the
+    # chip). A word completed in this clock is written in a later slot of its quarter (every 4 clocks).
+    mine_r = UInt8((l.raddr >> 8) & 0x0003) == id3
+    wreq = (l.rqv || (l.rfin && !l.ract)) && mine_r && free
+    full = l.raddr >= l.rlim
+    wdata = l.rqv ? l.rq : l.rw                          # the last, partial word was right-aligned at the frame end
+    mwr = wreq && !full
+    if wreq
+        rovf = rovf || full
+        if l.rqv
+            rqv = false
+        else
+            rfin = false
+        end
+        raddr = full ? raddr : raddr + 0x0001
+    end
+    mine_t = UInt8((l.taddr >> 8) & 0x0003) == id3
+    mrd = (l.tst == 0x01 || l.tst == 0x02) && !l.tnv && !l.tcap && !l.tcrcph && mine_t && free && !wreq
+    maddr = mrd ? (l.taddr & 0x03ff) : (l.raddr & 0x03ff)
+    taddr = mrd ? taddr + 0x0001 : taddr
+
     if rarm && bitv
         if stuff && rones == 0x06                        # drop a stuffed zero
             rserr = rserr || (b && ract)
@@ -726,27 +750,8 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
     end
     if rarm && ract && (ridle >= tmo || se0)             # end of frame
         ract = false; rarm = false; rdone = true; rcrcok = rcrc == l.crcchk; rfin = rwn != 0x00
+        rw = rw >> ((0x20 - rwn) & 0x1f)                 # right-align the partial word for its buffer write
     end
-
-    # ---- buffer port: RX write first, then TX prefetch ----
-    mine_r = UInt8((raddr >> 8) & 0x0003) == id3
-    wreq = (rqv || (rfin && !ract)) && mine_r && free
-    full = raddr >= l.rlim
-    wdata = rqv ? rq : (rw >> ((0x20 - rwn) & 0x1f))
-    mwr = wreq && !full
-    if wreq
-        rovf = rovf || full
-        if rqv
-            rqv = false
-        else
-            rfin = false
-        end
-        raddr = full ? raddr : raddr + 0x0001
-    end
-    mine_t = UInt8((taddr >> 8) & 0x0003) == id3
-    mrd = (tst == 0x01 || tst == 0x02) && !tnv && !l.tcap && !tcrcph && mine_t && free && !wreq
-    maddr = mrd ? (taddr & 0x03ff) : (l.raddr & 0x03ff)
-    taddr = mrd ? taddr + 0x0001 : taddr
 
     nl = Loom(l.mode, l.pinsel, l.sync, l.smask, l.eop, l.crcpoly, l.crcinit, l.crcchk,
               tst, taddr, tbits, tskip, tsh, tshn, tnext, tnv, mrd, tcrcph, tcrc, tcnt, thalf, tbit, tlev, tones,

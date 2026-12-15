@@ -16,7 +16,7 @@ cycle-accurate golden model used by the tests.
 | | |
 |---|---|
 | Tiles | 8x4 (1724 x 711 um), IHP SG13CMOS5L, 1 x RM_IHPSG13_1P_1024x32 SRAM |
-| Clock | 50 MHz target, signed off at 20 ns at all corners (slow corner +1.73 ns); constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
+| Clock | signed off at 22 ns (45.45 MHz) at all corners (slow corner +1.56 ns, about 48.9 MHz); about 53 MHz at the typical corner, so the 50 MHz used by the examples runs at typical conditions; the 10BASE-T lane needs 40 MHz. Constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
 | State machines | 4 (barrel, 12.5 M steps/s each at 50 MHz), each with 256 instructions, 4-word TX/RX FIFOs, X/Y/Z, ISR/OSR, ALU with Z/C flags, CRC-32 |
 | Fast serial lane | full-clock-rate SERDES: NRZ / NRZI / Manchester, bit stuffing, sync word, CRC, end-of-packet states, both-edge input sampling; frame buffers in stopped SMs' program memory. 10BASE-T Ethernet frames at a 40 MHz clock |
 | Pins | 8 bidirectional (per-pin open drain), 7 outputs, 5 inputs, 8 virtual flag pins; host SPI on ui[7:5]/uo[7] |

@@ -29,8 +29,8 @@ controllers. Everything lives under `formal/`.
 | ② Lean ISA ↔ golden model | tick-exact trace comparison of the same binaries, 768 runs | exhaustive for those scenarios, not a proof | Julia, `pw_sim.jl` pin resolution |
 | ② predicates at real speed | the Lean predicates re-implemented in Julia, random bytes, real dividers | testing | the Julia re-implementation of the predicates |
 | ③ golden model ↔ RTL | the recorded runs replayed on `src/pw_core.v`, all outputs every clock | testing (the RTL is generated from the same model by JuliaXLS) | Icarus Verilog |
-| ④ RTL invariants | SymbiYosys, `abc pdr` (unbounded proof) | proof, any program / SRAM / pins | Yosys front end, ABC; register identification (checked: see below) |
-| ⑤ RTL ↔ gates | Yosys `equiv_make / equiv_simple / equiv_induct` | proof, all states paired by register (does not finish yet on the full top; see Step 7) | Yosys, the liberty cell functions |
+| ④ RTL invariants | SymbiYosys: `abc pdr` (P1-P3, P5, P6), k-induction with z3 (P4); both unbounded proofs | proof, any program / SRAM / pins | Yosys front end, ABC, z3; register identification (checked: see below) |
+| ⑤ RTL ↔ gates | Yosys `equiv_make / equiv_simple / equiv_induct` | meant as a proof over all states paired by register; **not closed yet** (1033 of 3631 signals unproven; see Step 7) | Yosys, the liberty cell functions |
 
 Not covered: timing (STA does that), the SRAM macro and the pads (black boxes), the host SPI port protocol, the fast
 serial lane, multi-SM interaction, clock-divider fractions (the Lean model runs at divider 1; the dividers are
@@ -41,8 +41,9 @@ covered by ② at the shipped values).
 * Lean 4 (no Mathlib): `curl https://raw.githubusercontent.com/leanprover/elan/master/elan-init.sh -sSf | sh`; the
   project pins `leanprover/lean4:v4.36.0` (`formal/lean/lean-toolchain`).
 * Julia ≥ 1.10 with `JSON` (the golden model, as for `jx/test_protocols.jl`); JuliaXLS + Icarus for step ③.
-* Yosys, SymbiYosys and ABC: all in `ghcr.io/librelane/librelane:3.1.0rc1`. The container has no SMT solver, so
-  the property scripts use ABC's PDR and BMC; `discover_free.sh` additionally needs z3 (see step ④).
+* Yosys, SymbiYosys and ABC: all in `ghcr.io/librelane/librelane:3.1.0rc1`. The container has no SMT solver; the
+  `quiet` task and `discover_free.sh` need z3 on `PATH` (step 6 shows how to bring in a host z3). Everything else
+  uses ABC's PDR, built in.
 
 ## Step 1: the binary goes into Lean
 
@@ -237,17 +238,26 @@ podman run --rm -v $PWD:/w:z -w /w ghcr.io/librelane/librelane:3.1.0rc1 \
 
 Gold is the RTL top (`src/project.v` + `src/pw_core.v`), gate the netlist LibreLane's synthesis wrote, with the
 standard cells read from the liberty file with their logic functions (the Verilog cell models use UDPs, which Yosys
-does not read). The SRAM macro is a black box in both, so the address, data and write enable it receives are
-compared too. `equiv_make` pairs the flip-flops by name (synthesis keeps the RTL register names), `equiv_simple`
+does not read). `equiv_make` pairs the flip-flops by name (synthesis keeps the RTL register names), `equiv_simple`
 proves each paired signal from its fan-in cone, `equiv_induct` proves the rest by induction, and
-`equiv_status -assert` fails if anything is unproven. Run it on the netlist after every synthesis change; the
-post-layout netlist adds buffers, clock tree and fillers, which this step does not cover (LVS does).
+`equiv_status -assert` fails if anything is unproven. The SRAM macro is cut out of both sides first
+(`cut_sram.py`): the solver cannot model the black box, so its read data becomes one shared free input and its
+input pins become compared outputs. The gold buses are split into bits (`splitnets`) so that the flip-flops pair
+with the netlist's bit-level names.
 
-Status (December 2026): on the 3045-flip-flop synthesis netlist, `equiv_simple` proves most signals but leaves
-3631 `$equiv` cells unproven, and `equiv_induct` over the whole top had not finished after 3 hours, so this step is
-not yet a working gate. Until it is (per-SM partitioning or a SAT-sweeping tool such as ABC `cec` on the
-combinational cut are the next things to try), the gate-level check is simulation: `jx/trace_equiv.jl` replays the
-37 golden-model traces (5.3 M clocks) on the netlist, and the cocotb suite runs on the post-layout netlist.
+**Status (December 2026): not closed, so this step is not yet a working gate.** On the LibreLane synthesis
+netlist (3045 flip-flops) of the RTL with the duplicated instruction register, `equiv_make` pairs 3631 signals;
+`equiv_simple -seq 2` proves 2598, `equiv_induct` proves no more, and 1033 stay unproven: whole registers such as
+`core.__st_6`, `core.__st_30`, and the SRAM write data `sram_din`. The run takes 4 hours. Unproven is not a
+mismatch, since no counterexample was produced. The likely cause is that synthesis removed or merged some
+flip-flops (constant bits, the inverted duplicate of `ir`), which leaves RTL registers without a partner, so their
+fan-out cannot be proved structurally.
+
+Next things to try: `eqy` with its partitioning; `equiv_struct` / `equiv_purge` plus an inductive strengthening
+for the unpaired registers; or per-SM partitioning, or ABC `cec` on the combinational cut. Until one of them works,
+the gate-level check is simulation: `jx/trace_equiv.jl` replays the golden-model traces on the netlist, and the
+cocotb suite runs on the post-layout netlist. That netlist also adds buffers, clock tree and fillers, which this
+step does not cover (LVS does).
 
 ## Recipe: adding a new protocol
 
@@ -277,7 +287,7 @@ Measured on an Apple M-series laptop (Lean, Julia) and the 48-core build server 
 | ③ | `replay_rtl.jl` + `run.sh` | 55 test benches, 3,061,616 clocks, 0 mismatches | 16 min |
 | ④ | `run_props.sh inv` | P1, P1c, P2, P3, P5, P6 proved (PDR) | 17 s |
 | ④ | `run_props.sh quiet` | P4 proved (k-induction, z3) | 13 s |
-| ⑤ | `run_equiv.sh` (LibreLane synthesis netlist of this RTL, 3045 flip-flops) | not finished: `equiv_simple` leaves 3631 of the paired signals unproven and `equiv_induct` had not finished after 3 h (see Step 7) | > 3 h |
+| ⑤ | `run_equiv.sh` (LibreLane synthesis netlist of this RTL, 3045 flip-flops) | FAIL: 2598 of 3631 paired signals proved, 1033 unproven, no counterexample (see Step 7) | 4 h |
 
 Per-theorem kernel cost (16 bytes per chunk, one core): UART waveform about 3 s, idle-forever about 3 s, two-byte
 waveforms about 5 s, SPI about 7 s, I2C about 20 s per chunk.
@@ -295,4 +305,4 @@ waveforms about 5 s, SPI about 7 s, I2C about 20 s per chunk.
 | `formal/julia/lean_conformance.jl` | step ② |
 | `formal/julia/replay_rtl.jl` | step ③ |
 | `formal/yosys/gen_harness.py`, `pw_core.sby`, `run_props.sh`, `discover_free.sh` | step ④ |
-| `formal/yosys/run_equiv.sh` | step ⑤ |
+| `formal/yosys/run_equiv.sh`, `cut_sram.py` | step ⑤ |

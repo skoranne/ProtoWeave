@@ -5,7 +5,7 @@ project:
   discord:      ""
   description:  "Four bit-banging state machines sharing one datapath (barrel), 1024-word SRAM program store, FIFOs, ALU and CRC, generated from Julia by JuliaXLS"
   language:     "Julia (JuliaXLS) -> Verilog"
-  clock_hz:     50000000
+  clock_hz:     45454545
 
   # How many tiles your design occupies? A single tile is about 202x155 uM.
   tiles: "8x4"          # Valid values: 1x1, 1x2, 2x2, 3x2, 4x2, 6x2, 8x2, 3x4, 4x4, 5x4, 6x4 or 8x4

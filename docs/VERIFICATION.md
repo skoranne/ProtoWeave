@@ -103,20 +103,24 @@ the USB, link-pulse and lane tests not yet run at gate level).
 Flow: TT's `tt_tool.py --create-user-config`, then LibreLane **3.1.0rc1 in its official image**
 (`ghcr.io/librelane/librelane:3.1.0rc1`, OpenROAD 26.4, Magic 8.3.706, Netgen 1.5.333), which is what
 `tt-gds-action@ttihp27a` runs for ihp-sg13cmos5l. PDK IHP-Open-PDK e73adb40. Constraints: `src/protoweave.sdc`
-(20 ns clock, 0.25 ns uncertainty, I/O budgets of the TT mux).
+(22 ns clock, 0.25 ns uncertainty, ±5 % derate, I/O budgets of the TT mux). `src/config.json`: placement
+density 50 %, synthesis buffers kept.
 
 | check | result |
 |---|---|
-| setup, slow 1.08 V 125 C | WNS **+1.73 ns** at 20 ns (Fmax about 54 MHz worst case) |
-| setup, typical 1.20 V 25 C | WNS +8.48 ns (about 87 MHz) |
-| setup, fast 1.32 V -40 C | WNS +9.86 ns |
-| hold, all corners | WNS +0.12 ns (fast corner), 0 violations |
+| setup, slow 1.08 V 125 C | WNS **+1.56 ns** at 22 ns (Fmax about 48.9 MHz worst case) |
+| setup, typical 1.20 V 25 C | WNS +3.25 ns (about 53 MHz) |
+| setup, fast 1.32 V -40 C | WNS +4.02 ns |
+| hold, all corners | WNS +0.10 ns (fast corner), 0 violations |
 | detailed routing | 0 DRC violations |
-| LVS (Netgen) | circuits match uniquely, 0 device / 0 net differences |
-| antenna | 0 violating nets (87 diodes) |
-| TT precheck (KLayout SG13CMOS5L DRC deck, zero area, pin labels, boundary, layers, pins, cell names, Verilog) | **10 / 10 pass**, 0 DRC items |
-| power (typical, 50 MHz, vectorless) | 10.7 mW |
-| standard cells | 18,413 instances, 305k um2 after repair (28.6 % of the core); 1 x 1024x32 SRAM |
+| LVS (Netgen) | circuits match, 0 errors |
+| antenna | 1 violating net (warning) |
+| power (vectorless, as reported by the flow) | 14.3 mW |
+
+The table is for the current RTL (lane with registered SRAM access, duplicated instruction register, low-bit copy),
+run J in `tools/timing/README.md`. The TT precheck (KLayout DRC deck, pins, boundary, cell names: 10 / 10 on the
+earlier layout) runs in the GitHub GDS action on every push. 50 MHz, the rate the examples and default dividers
+use, has timing margin at the typical corner but not at the slow (1.08 V, 125 C) one.
 
 Open items:
 - 63 max-slew and 20 max-cap warnings remain (LibreLane warnings, not sign-off errors).

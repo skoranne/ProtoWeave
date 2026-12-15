@@ -69,7 +69,10 @@ protocol-specific in registers:
   frame may run on into the next stopped quarter. The lane uses that quarter's fetch slot (one SRAM access every 4
   clocks; a 10 Mb/s line needs one every 128). The host reads and writes the buffers through the IMEM addresses, as
   it loads programs. A typical split: SM0/SM1 run protocol programs, SM2's quarter is the TX buffer, SM3's the RX
-  buffer.
+  buffer. The lane decides each buffer access from its registered state only (a word completed this clock is
+  written in a later slot), so the SRAM address, data and enables come from flip-flops through a few gates; the
+  receive decoder never sits in front of the SRAM in the same clock. LSTAT "frame done" can come up to one slot
+  (4 clocks) before the last partial word is in the buffer; a host over SPI cannot see the difference.
 - **Line codes.** NRZ, NRZI (a 0 toggles the line), Manchester (802.3: a 1 is low then high). Unit period 1-256
   clocks (a Manchester half-bit, otherwise a bit), optional inversion, bit stuffing after six 1s (USB), and a CRC
   (reflected, any polynomial of up to 32 bits) generated on transmit and checked on receive (residue compare), with

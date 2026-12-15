@@ -6,6 +6,7 @@ flow (Yosys + ABC in LibreLane 3.1.0rc1, OpenROAD), as a benchmark for an altern
 | folder | RTL | reference result (post-route, slow corner) |
 |---|---|---|
 | `protoweave_dup_v1/` | instruction register `ir` duplicated (`irb`, stored inverted) | WNS -1.35 ns, TNS -27.5 ns, 61 violating paths (synthesis buffers kept); -3.99 ns with buffers removed before placement |
+| `protoweave_sramreg_v3/` | v2 + the fast lane's SRAM access decided from registered state only (no decode in front of the SRAM) | WNS -0.63 ns (flow of v1), -0.44 ns at density 50 %, +1.56 ns at 22 ns. Worst paths: the head SM's execute step, about 110 cells |
 | `protoweave_lowcopy_v2/` | v1 + a third copy of `ir[4:0]` (`irc`, reset 0x1f) for the JMP / WAIT / SET / PIN operand bits | WNS -2.76 ns, TNS -107.5 ns, 124 violating paths (C, flow of v1); -3.15 ns with ABC's `buffer -c` removed (D). No violating path starts at `ir` any more; all worst paths end at the SRAM inputs |
 
 Each folder:
