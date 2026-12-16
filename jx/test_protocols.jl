@@ -493,3 +493,9 @@ end
         @test got == vcat(UInt8[0xc3], data, UInt8[c & 0xff, c >> 8])
     end
 end
+
+# coprocessors (linear-HE MAC, FIX engine)
+include(joinpath(@__DIR__, "test_cop.jl"))
+
+# learned protocol engine in the core
+include(joinpath(@__DIR__, "test_lpe_core.jl"))

@@ -50,6 +50,10 @@
   WAIT / PIN index. See `tools/timing/README.md` for the timing prediction that found and checked this.
 - Datapath: 16-bit X/Y/Z/ISR/OSR and FIFOs (4 x 16 bit per direction), 32-bit CRC and TIME.
 - **Fast serial lane** (next section): a bit-level transmitter and receiver at the full clock rate, beside the ring.
+- **Coprocessors** ([COPROCESSORS.md](COPROCESSORS.md)): a linear homomorphic-encryption MAC (encrypted sums and
+  weighted sums of LWE ciphertexts, mod 2^32, without the key) and a FIX tag=value engine. The FIX engine parses
+  messages and checks BodyLength, CheckSum and MsgSeqNum. It also finalizes templates and can answer a TestRequest
+  with a Heartbeat on the lane by itself. Both use the SRAM slots of stopped quarters that the lane leaves free.
 
 ## Fast serial lane
 
@@ -109,7 +113,8 @@ SPI mode 0, MSB first, SCK <= clk/16, CS_n low for the whole frame. Word address
 |---|---|
 | `0x000-0x3FF` | IMEM: `sm << 8 \| index` (SM0-SM3) |
 | `0x400 + 16*sm + r` | SM registers |
-| `0x480 + r` | global registers (r = 0-7), fast lane (r = 8-18) |
+| `0x480 + r` | global registers (r = 0-7), fast lane (r = 8-18), HE MAC (r = 19-21), FIX engine (r = 22-31) |
+| `0x4A0 + r` | learned protocol engine (r = 0-11) |
 
 SM registers:
 
@@ -141,7 +146,7 @@ Globals:
 | 4 | TIME | free-running clock counter |
 | 5 | ID | `0x4A585057` "JXPW" |
 | 6 | SMEN | [3:0] enable mask (start SMs together), [11:8] divider phase reset |
-| 7 | VERSION | `0x00040200` |
+| 7 | VERSION | `0x00040400` |
 
 Fast lane:
 
@@ -157,22 +162,38 @@ Fast lane:
 | 15 | 0x48F | LSTAT | read: [0] TX busy, [1] RX armed, [2] in a frame, [3] frame done, [4] CRC good, [5] overflow, [6] stuffing error, [31:16] frame bits after the sync word; write: [31] abort TX, [30] disarm RX |
 | 16-18 | 0x490-0x492 | LCRCPOLY, LCRCINIT, LCRCCHK | CRC (reset: Ethernet 0xEDB88320, 0xFFFFFFFF, residue 0xDEBB20E3) |
 
-## Learned protocol engine (study, not in the tile)
+## Coprocessors
 
-The state machines run protocols the host programs. A separate study, [LEARNED_PROTOCOLS.md](LEARNED_PROTOCOLS.md),
-looks at the opposite case: the chip learns a protocol by watching a device answer a master.
+Registers 0x493-0x49F (r = 19-31) belong to the coprocessors:
 
-- **Slots.** A slot engine with resynchronisation on edges cuts the bus into bit slots.
-- **Learned on chip:** the bit time (to 1/16 clock) and the frame sync pattern.
-- **Response tables.** For each slot the engine predicts whether to drive the next one, and to which levels. It
-  uses two tables in two SRAM quarters:
-  - a direct table indexed by a frame field and the destuffed position;
-  - an exception table indexed by a hash of the recent symbols.
-- **Host search.** A short search on the host chooses the history length, the field and the bit-stuffing rule.
+| r | addr | name |
+|---|---|---|
+| 19-21 | 0x493-0x495 | HEA, HEW, HEC: HE MAC accumulator / source start, weight, length + start / status |
+| 22-31 | 0x496-0x49F | FBUF, FCTL, FTPL, FAUTO, FSTAT, FSEQ, FEXP, FTXSEQ, FTAGV, FTAGN |
 
-In simulation it answers unseen I2C, CAN and USB low-speed traffic without error. Compiled with JuliaXLS it is 55k
-um2 of std cells and 519 flip-flops, closing 22 ns at the slow corner before layout. It would share the SRAM the way
-the fast lane does.
+Fields, the host procedures and the security discussion are in [COPROCESSORS.md](COPROCESSORS.md).
+
+## Learned protocol engine
+
+[LEARNED_PROTOCOLS.md](LEARNED_PROTOCOLS.md) describes an engine that learns a protocol by watching a device (the
+teacher) answer a master, then answers in its place. It is in the core (`jx/learn/lpe.jl`, called from `pw_step`).
+
+**Learned on chip:**
+- the bit time (to 1/16 clock) and the frame sync pattern;
+- two response tables: a direct (field, destuffed position) table and an exception table indexed by a hash of the
+  recent symbols.
+
+**What the host chooses.** A short search on the host chooses the history length, the field and the bit-stuffing
+rule.
+
+**SRAM and pins:**
+- The tables take two SRAM quarters of stopped SMs, through the SRAM multiplexer. The engine comes after the lane and
+  before the coprocessors.
+- Its pins A and B and the teacher-drives pin are any pins of the pin space.
+- In run mode it drives A and B push-pull, or pulls A low on an open-drain pin.
+
+**Registers:** `0x4A0 + r`, r = 0-11 (16 bit): MODE, CFG, STUFF, IDLE, PER, SYNCW, SYNCM, ENTRIES, CONFLICTS, LATE,
+NFR, PINS.
 
 ## Why a barrel
 

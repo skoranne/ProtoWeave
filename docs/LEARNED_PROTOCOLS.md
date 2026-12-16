@@ -18,7 +18,8 @@ The engine is written in JuliaXLS style (`jx/learn/lpe.jl`) and compiled to Veri
 | Slow-corner slack (22 ns, before layout) | +3.9 ns |
 | SRAM | two quarters of the 1024x32 SRAM |
 
-It is **not** part of the submission: run J stays frozen.
+It is now **integrated in the core** (version 0x00040400, see [On the chip](#on-the-chip)). Run J, the earlier
+submission candidate, does not have it.
 
 ## What the engine does
 
@@ -92,7 +93,8 @@ full on-chip training run in the model. The search takes 42–264 candidates and
 
 ## Training procedure (host side)
 
-The host talks to the engine through ten 16-bit registers. A write takes effect one clock later.
+The host talks to the engine through twelve 16-bit registers, at `0x4A0 + reg` on the chip. A write takes effect
+one clock later.
 
 | reg | name | contents |
 |---|---|---|
@@ -104,7 +106,8 @@ The host talks to the engine through ten 16-bit registers. A write takes effect 
 | 5, 6 | SYNCW, SYNCM | learned sync pattern and mask (or written) |
 | 7 | ENTRIES | table entries written; a write clears this and the next two |
 | 8, 9 | CONFLICTS, LATE | entries that became conflicts; slots whose table work was late |
-| 10 | NFR | frames seen in mode 2 |
+| 10 | NFR | frames seen in mode 2 (writable, so that a written sync pattern can be enabled: it needs 2 or more) |
+| 11 | PINS | [4:0] pin A, [9:5] pin B, [14:10] teacher-drives pin (the chip's pin space: uio 0-7, uo 8-14, ui 16-23, virtual 24-31) |
 
 Learning a protocol:
 
@@ -112,9 +115,10 @@ Learning a protocol:
 2. Mode 1 while the teacher traffic plays: the slot period.
 3. Mode 2 while the traffic plays again: the sync pattern (if every frame starts the same way).
 4. Mode 5: clear the tables (512 clocks).
-5. Mode 3 while the traffic plays three times: the tables. The teacher's drive enters as `tact`/`tval`, the teacher's
-   output enable and levels. On a board these come from a second pin pair wired to the teacher's driver, or from a
-   capture taken with the teacher alone on the bus.
+5. Mode 3 while the traffic plays three times: the tables. The engine must know when the teacher drives:
+   - On the chip this is one pin (PINS[14:10]), for example wired to the teacher's output enable, or a virtual
+     pin that an SM or the host sets.
+   - The teacher's levels are what the bus shows while it drives.
 6. Mode 4 with a validation stream: count the transactions the engine gets wrong.
 
 The host repeats steps 1, 4, 5 and 6 per candidate. Timing and sync are learned once. It keeps the best candidate,
@@ -193,23 +197,40 @@ checks differs from what the real device would have produced.
   that never occurred in training fails at byte 3.
 - **Only simulated bus models.** There is no analogue behaviour, no glitches, and no bus errors or arbitration
   loss in CAN.
-- **Not checked yet:**
-  - The Verilog is generated from the same `lpe_step` that the model runs, through the JuliaXLS flow used for
-    the core. It has not been co-simulated against the model; the core's replay harness could do that.
-  - Timing is pre-layout without wires. The core's own pre-layout slack was optimistic by several ns.
+- **Timing of the stand-alone engine is pre-layout.** Inside the core, the chip's sign-off covers it
+  (see below).
 
-## Fitting it on the chip
+## On the chip
 
-**Area.** Run J has 0.543 mm² of std cells and 0.140 mm² of SRAM macro in a 1.208 mm² core (56.6%).
-Adding about 0.06–0.07 mm² after buffering gives about 62%. Run I (density 60) routed DRC-clean at that
-level, but was 0.9 ns short at 20 ns; it was not tried at 22 ns.
+**Sharing the SRAM.** The engine shares the SRAM through the core's SRAM multiplexer (`pw_step`). Priority, highest
+first:
 
-**Integration** would need:
-- an SRAM port mux (the engine takes two quarters, so two SMs must be stopped, as the fast lane does);
-- the engine's host registers mapped into the core's I/O space;
-- two pins, shared with the lane or UART.
+1. host program access;
+2. fast lane;
+3. learned protocol engine;
+4. FIX engine;
+5. HE MAC;
+6. instruction fetch.
 
-Expect one or two hardening iterations.
+The engine has a deadline (the next slot), so it comes before the coprocessors.
+
+**Slots.** Its two tables live in two quarters chosen by CFG[12:11]: T1 in the first, T0 in the next. Their SMs
+must be stopped. Each request comes from the engine's registers (`lpe_req`) and is granted in that quarter's fetch
+slot, once every 4 clocks. That is the cadence the stand-alone model assumed.
+
+**Pins.** The engine reads its pins from the synchronised pin space. In run mode it drives them through the pad
+logic (`pad_out`), in one of two ways:
+- push-pull on pins A and B;
+- pin A low on an open-drain pin (set ODMASK and leave PINOUT high).
+
+**Golden-model test (`jx/test_lpe_core.jl`).** A USB low-speed function on uio0/uio1, with the teacher-drives flag
+on ui0:
+- The chip learns the slot period (30.3 clocks) and the SYNC pattern (0x6665).
+- It learns the tables from 30 transactions, played three times, with no late slots.
+- It then answers 12 unseen transactions with no failure and no bus contention.
+- Without training it fails all 12.
+
+The test is part of `jx/test_protocols.jl`, so the trace replay runs it on the Verilog too.
 
 ## Files
 
@@ -218,5 +239,6 @@ Expect one or two hardening iterations.
 | `jx/learn/lpe.jl` | the engine: `lpe_step(Lpe, LpeIn)`, written in JuliaXLS style |
 | `jx/learn/lpe_sim.jl` | the testbench, in four parts: (1) a clock-level chip wrapper with its SRAM; (2) bus models; (3) traffic generators with teachers (I2C target, CAN ACK, USB LS function, the USB one with a decoder for what the host sees); (4) the host training procedure and search |
 | `jx/learn/test_lpe.jl` | the study above |
+| `jx/test_lpe_core.jl` | the engine inside the core: USB LS learned and answered on the chip's pins |
 | `jx/learn/build_lpe.jl` | the JuliaXLS compile: `julia --project=<JuliaXLS> jx/learn/build_lpe.jl` gives `jx/learn/rtl/lpe_core.v` |
 | `jx/learn/area.ys`, `jx/learn/sta.tcl` | Yosys area and OpenSTA slow-corner timing, run in the LibreLane container |

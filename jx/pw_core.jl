@@ -144,6 +144,9 @@ struct Loom
     tstart::UInt16     # latched LTX start word (for SM-started transmits)
 end
 
+include(joinpath(@__DIR__, "pw_cop.jl"))          # coprocessors: linear HE MAC, FIX engine
+include(joinpath(@__DIR__, "learn", "lpe.jl"))    # learned protocol engine (docs/LEARNED_PROTOCOLS.md)
+
 struct Top
     sm::NTuple{NSM,SM} # the ring: sm[1] is the head (SM number `slot`), sm[k] is SM (slot + k - 1) mod NSM
     slot::UInt8
@@ -162,6 +165,8 @@ struct Top
     od::UInt8          # open-drain mask of pins 0-7
     time::UInt32       # free-running cycle counter
     loom::Loom
+    cop::Cop
+    lpe::Lpe
 end
 
 struct TopIn
@@ -184,7 +189,8 @@ end
 # Constants and reset
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
-const PW_VERSION = 0x00040200          # 4.2: 16-bit datapath, 4 state machines in a barrel, fast serial lane
+const PW_VERSION = 0x00040400          # 4.4: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
+                                       # linear-HE MAC, FIX engine, learned protocol engine
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -202,7 +208,7 @@ loom_reset() = Loom(0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 
                     0x00000000, false, false, 0x0000, 0x00000000, 0x0000, 0x0000, false, false, 0x00, 0x0000)
 top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, 0xffffffff, 0x1f, host_reset(), 0x0000, 0x0000, 0x0000, 0x0000,
                   0x00000000, 0x00,
-                  0x00, 0x00000000, loom_reset())
+                  0x00, 0x00000000, loom_reset(), cop_reset(), lpe_reset())
 
 # ------------------------------------------------------------------------------------------------------------------
 # Bit helpers
@@ -827,6 +833,7 @@ end
 @inline is_imem(a::UInt16) = (a >> 10) == 0x0000
 @inline is_smreg(a::UInt16) = (a >> 6) == 0x0010
 @inline is_glob(a::UInt16) = (a >> 5) == 0x0024          # 0x480-0x49F
+@inline is_lpe(a::UInt16) = (a >> 4) == 0x004a           # 0x4A0-0x4AF: learned protocol engine
 
 function sm_read(s::SM, r::UInt16)
     return r == 0x0 ? (UInt32(s.en) | (UInt32(s.stalled) << 2) | (UInt32(s.pc) << 8) | (UInt32(s.dly) << 16)) :
@@ -971,8 +978,9 @@ function pw_step(s::Top, i::TopIn)
     ens = ((ens << (slot & 0x03)) | (ens >> ((0x04 - (slot & 0x03)) & 0x03))) & 0x0000000f   # ring -> SM order
     gread = gr == 0x0 ? s.pout : gr == 0x1 ? UInt32(s.poe) : gr == 0x2 ? pins : gr == 0x3 ? UInt32(s.od) :
             gr == 0x4 ? s.time : gr == 0x5 ? PW_ID : gr == 0x6 ? ens : gr == 0x7 ? PW_VERSION :
-            gr <= 0x12 ? loom_read(s.loom, UInt8(gr)) : 0x00000000
-    rdata = is_glob(hra) ? gread : (is_imem(hra) || is_smreg(hra)) ? rbuf : 0x00000000
+            gr <= 0x12 ? loom_read(s.loom, UInt8(gr)) : cop_read(s.cop, gr)
+    rdata = is_glob(hra) ? gread : is_lpe(hra) ? UInt32(lpe_read(s.lpe, UInt8(hra & 0x000f))) :
+            (is_imem(hra) || is_smreg(hra)) ? rbuf : 0x00000000
     tsh = hr ? rdata : tsh
     if hr                                                  # an RX FIFO word is popped only once it is clocked out
         ppop = (is_smreg(hra) && (hra & 0x000f) == 0x0006) ? 0x04 | UInt8((hra >> 4) & 0x0003) : 0x00
@@ -985,23 +993,43 @@ function pw_step(s::Top, i::TopIn)
     # the fast serial lane uses the slot when its SM is stopped and the host does not
     lr = loom_step(s.loom, pins, epins, i.m, id3, stopped3 && !imw && !imr)
     lm = lr[2]
+    # the coprocessors use the slot when the lane does not (FIX before HE); requests come from their registers
+    # the learned protocol engine next (it has a deadline: the next slot), then the coprocessors
+    lq = lpe_req(s.lpe)
+    gl = lq[1] && UInt8((lq[2] >> 8) & 0x0003) == id3 && stopped3 && !imw && !imr && !lm.rd && !lm.wr
+    cq = cop_req(s.cop)
+    cfree = stopped3 && !imw && !imr && !lm.rd && !lm.wr && !gl
+    gf = cq[1] && UInt8((cq[2] >> 8) & 0x0003) == id3 && cfree
+    gh = cq[5] && UInt8((cq[6] >> 8) & 0x0003) == id3 && cfree && !gf
+    cwr = (gf && cq[3]) || (gh && cq[7])
     maddr = wr ? ((UInt16(id3) << 8) | (pwa & 0x00ff)) : rd ? ((UInt16(id3) << 8) | (pra & 0x00ff)) :
-            (lm.rd || lm.wr) ? lm.addr : ((UInt16(id3) << 8) | UInt16(nxt.pc))
-    mwe = wr || lm.wr
-    mdin = lm.wr ? lm.data : pwd
+            (lm.rd || lm.wr) ? lm.addr : gl ? lq[2] : gf ? cq[2] : gh ? cq[6] : ((UInt16(id3) << 8) | UInt16(nxt.pc))
+    mwe = wr || lm.wr || cwr || (gl && lq[3])
+    mdin = lm.wr ? lm.data : (gl && lq[3]) ? lq[4] : (gf && cq[3]) ? cq[4] : (gh && cq[7]) ? cq[8] : pwd
     rcap = imr
+    cr = cop_step(s.cop, i.m, gf, gh, s.loom.rdone, s.loom.rbits)
 
     # ---- commit the head, apply SMEN to the whole ring, rotate ----
     gw = hw && is_glob(hwa)
     gwr = hwa & 0x001f
-    nloom = loom_cmd(lr[1], gw && gwr >= 0x0008, UInt8(gwr), hwd, o.lcmd, o.lval)
+    ncop = cop_cmd(cr[1], gw && gwr >= 0x0013, gwr, hwd)
+    # learned protocol engine: bus pins A, B and the teacher-drives pin from the synchronised pin space; the
+    # teacher's levels are what the bus shows
+    lpn = s.lpe.pins
+    la = bit(pins, UInt8(lpn & 0x001f)); lb = bit(pins, UInt8((lpn >> 5) & 0x001f))
+    lt = bit(pins, UInt8((lpn >> 10) & 0x001f))
+    lhw = hw && is_lpe(hwa)
+    nlpe = lpe_step(s.lpe, LpeIn(la, lb, lt, (la ? 0x01 : 0x00) | (lb ? 0x02 : 0x00), i.m, lhw,
+                                 UInt8(hwa & 0x000f), UInt16(hwd & 0x0000ffff), gl))[1]
+    nloom0 = loom_cmd(lr[1], gw && gwr >= 0x0008 && gwr <= 0x0012, UInt8(gwr), hwd, o.lcmd, o.lval)
+    nloom = cr[2] ? loom_tx(nloom0, cr[3], cr[4]) : nloom0       # the FIX engine sends a finalized message
     smen = gw && gwr == 0x6
     nh = sm_commit(head, r1[1], o, slot, hsel, pwa & 0x000f, pwd, popnow, smen, hwd)
     ring = (sm_smen(s.sm[2], (slot + 0x01) & 0x03, smen, hwd), sm_smen(s.sm[3], (slot + 0x02) & 0x03, smen, hwd),
             sm_smen(s.sm[4], (slot + 0x03) & 0x03, smen, hwd), nh)
 
     # ---- pending host state: new host events (at most one per SPI word) are applied from the next cycle on ----
-    hwp = hw && !is_glob(hwa)
+    hwp = hw && !is_glob(hwa) && !is_lpe(hwa)
     npw = hwp ? true : (pw && !(hsel || imw))
     npwa = hwp ? hwa : pwa
     npwd = hwp ? hwd : pwd
@@ -1030,7 +1058,7 @@ function pw_step(s::Top, i::TopIn)
 
     nhst = Host(sck, phase, bitc, cmd, addr, sh, tsh, rbuf, rcap, ppop, npw, npwa, npwd, npr, npra, npp)
     ns = Top(ring, (slot + 0x01) & 0x03, i.m, ~i.m, UInt8(i.m & 0x0000001f), nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, i.ein, s.e1, pout,
-             poe8, od, s.time + 0x00000001, nloom)
+             poe8, od, s.time + 0x00000001, nloom, ncop, nlpe)
     return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin)
 end
 
@@ -1041,8 +1069,13 @@ function pad_out(s::Top)
     ppin = UInt8(l.pinsel & 0x0000001f); npin = UInt8((l.pinsel >> 5) & 0x0000001f); nen = bit(l.pinsel, 10)
     ovm = lact ? ((0x00000001 << ppin) | (nen ? 0x00000001 << npin : 0x00000000)) : 0x00000000
     ovv = (l.tp ? 0x00000001 << ppin : 0x00000000) | ((nen && l.tn) ? 0x00000001 << npin : 0x00000000)
-    padout = (s.pout & ~ovm) | (ovv & ovm)
-    padoe = s.poe | ((lact && bit(l.pinsel, 11)) ? UInt8(ovm & 0x000000ff) : 0x00)
+    # the learned protocol engine (run mode) drives its pins: push-pull, or pin A low (open drain)
+    ld = lpe_drive(s.lpe)
+    lpa = UInt8(s.lpe.pins & 0x001f); lpb = UInt8((s.lpe.pins >> 5) & 0x001f)
+    lm = (ld[1] ? 0x00000001 << lpa : 0x00000000) | (ld[3] ? 0x00000001 << lpb : 0x00000000)
+    lv = (ld[2] ? 0x00000001 << lpa : 0x00000000) | (ld[4] ? 0x00000001 << lpb : 0x00000000)
+    padout = (((s.pout & ~ovm) | (ovv & ovm)) & ~lm) | (lv & lm)
+    padoe = s.poe | ((lact && bit(l.pinsel, 11)) ? UInt8(ovm & 0x000000ff) : 0x00) | UInt8(lm & 0x000000ff)
     p8 = UInt8(padout & 0x000000ff)
     uio_out = p8 & ~s.od
     uio_oe = (padoe & ~s.od) | (~p8 & s.od)

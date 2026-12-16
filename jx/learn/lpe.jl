@@ -90,12 +90,14 @@ struct Lpe
     hw::Bool           # registered host write
     hwr::UInt8
     hwd::UInt16
+    pins::UInt16       # chip integration: [4:0] pin A, [9:5] pin B, [14:10] teacher-drives pin (pin space 0-31)
 end
 
 lpe_reset() = Lpe(0x00, 0x0000, 0x00, 0x00, 0x08, 0x0000, 0x0000, 0x0000, 0x00, 0x0000, 0x0000, 0x0000,
                   true, true, 0x0000, 0x0000, 0xffff, 0xffff, 0x0000, 0x00, false, 0x0000, 0x00, 0x00, 0x00, 0x00, 0x00,
                   0x00000000, 0x00, false, false, 0x00, 0x0000, 0x00000000, 0x0000, false, 0x00, 0x00, 0x00, 0x00,
-                  0x00000000, 0x0000, 0x00, 0x00000000, 0x00, 0x0000, false, 0x00, false, false, 0x00, 0x0000)
+                  0x00000000, 0x0000, 0x00, 0x00000000, 0x00, 0x0000, false, 0x00, false, false, 0x00, 0x0000,
+                  0x0000)
 
 struct LpeIn
     a::Bool            # bus pin A (synchronised)
@@ -106,6 +108,7 @@ struct LpeIn
     hw::Bool           # host register write
     hreg::UInt8
     hdata::UInt16
+    g::Bool            # the SRAM access requested by the state (lpe_req) is granted this clock
 end
 
 struct LpeOut
@@ -146,6 +149,7 @@ function lpe_step(s::Lpe, i::LpeIn)
     useb = lbit(cfg, 7); clkb = lbit(cfg, 8); od = lbit(cfg, 9); fen = lbit(cfg, 10)
     qbase = UInt16((cfg >> 11) & 0x0003)
     b = useb && i.b
+    pins = s.pins
     mode = s.mode; per = s.per; syncw = s.syncw; syncm = s.syncm; nfr = s.nfr
     entries = s.entries; conflicts = s.conflicts; misses = s.misses
     stuff = s.stuff; foff = s.foff; idle = s.idle
@@ -173,6 +177,10 @@ function lpe_step(s::Lpe, i::LpeIn)
             syncm = s.hwd
         elseif wr == 0x07
             entries = 0x0000; conflicts = 0x0000; misses = 0x0000
+        elseif wr == 0x0a
+            nfr = UInt8(s.hwd & 0x00ff)
+        elseif wr == 0x0b
+            pins = s.hwd
         end
     end
 
@@ -312,7 +320,7 @@ function lpe_step(s::Lpe, i::LpeIn)
     end
 
     # ---- table sequencer (the SRAM is ours when sl == 0) ----
-    free = s.sl == 0x00
+    free = i.g
     mre = false; mwe = false; maddr = 0x0000; mdin = 0x00000000
     e1 = s.e1; mw = s.mw
     train = mode == 0x03
@@ -383,13 +391,37 @@ function lpe_step(s::Lpe, i::LpeIn)
     outa = od ? false : va
     oeb = drive && useb && !od
     outb = vb
-    hrd = hr == 0x00 ? (UInt16(s.mode) | (s.act ? 0x0010 : 0x0000) | (s.rsp ? 0x0020 : 0x0000)) :
-          hr == 0x01 ? s.cfg : hr == 0x02 ? (UInt16(s.stuff) | (UInt16(s.foff) << 8)) : hr == 0x03 ? UInt16(s.idle) :
-          hr == 0x04 ? s.per : hr == 0x05 ? s.syncw : hr == 0x06 ? s.syncm : hr == 0x07 ? s.entries :
-          hr == 0x08 ? s.conflicts : hr == 0x09 ? s.misses : UInt16(s.nfr)
+    hrd = lpe_read(s, hr)
 
     ns = Lpe(mode, cfg, stuff, foff, idle, per, syncw, syncm, nfr, entries, conflicts, misses,
              i.a, b, ta, tb, pa, pb, pacc, pn, act, c, sym, eq, pos, posd, field, hist, nsym, armed, rsp, rpos, skey, k1, k0, kv,
-             cur, nxt, ms, mtr, mk1, mk0, e1, mw, (s.sl + 0x01) & 0x03, clr, smpd, tgq, stq, i.hw, i.hreg, i.hdata)
+             cur, nxt, ms, mtr, mk1, mk0, e1, mw, (s.sl + 0x01) & 0x03, clr, smpd, tgq, stq, i.hw, i.hreg, i.hdata,
+             pins)
     return ns, LpeOut(oea, outa, oeb, outb, mre, mwe, maddr, mdin, hrd)
+end
+
+# Host register read (from the registered state).
+@inline function lpe_read(s::Lpe, hr::UInt8)
+    return hr == 0x00 ? (UInt16(s.mode) | (s.act ? 0x0010 : 0x0000) | (s.rsp ? 0x0020 : 0x0000)) :
+           hr == 0x01 ? s.cfg : hr == 0x02 ? (UInt16(s.stuff) | (UInt16(s.foff) << 8)) : hr == 0x03 ? UInt16(s.idle) :
+           hr == 0x04 ? s.per : hr == 0x05 ? s.syncw : hr == 0x06 ? s.syncm : hr == 0x07 ? s.entries :
+           hr == 0x08 ? s.conflicts : hr == 0x09 ? s.misses : hr == 0x0b ? s.pins : UInt16(s.nfr)
+end
+
+# The SRAM access the sequencer wants this clock, from the registered state: (valid, 10-bit address, write, data).
+@inline function lpe_req(s::Lpe)
+    qb = UInt16((s.cfg >> 11) & 0x0003) << 8
+    t0 = qb + (0x0100 | (s.mk0 >> 3))
+    t1 = qb + UInt16(s.mk1 & 0x000000ff)
+    v = s.ms == 0x01 || s.ms == 0x03 || s.ms == 0x04 || s.ms == 0x06 || s.ms == 0x07
+    a = (s.ms == 0x01 || s.ms == 0x03) ? t0 : (s.ms == 0x07 ? qb + (s.clr & 0x01ff) : t1)
+    return v, a & 0x03ff, s.ms == 0x03 || s.ms == 0x06 || s.ms == 0x07, s.ms == 0x07 ? 0x00000000 : s.mw
+end
+
+# Pin drive from the registered state: (A enable, A level, B enable, B level).
+@inline function lpe_drive(s::Lpe)
+    drive = s.mode == 0x04 && (s.cur & 0x04) != 0x00
+    od = ((s.cfg >> 9) & 0x0001) != 0x0000; useb = ((s.cfg >> 7) & 0x0001) != 0x0000
+    va = (s.cur & 0x01) != 0x00
+    return od ? (drive && !va) : drive, od ? false : va, drive && useb && !od, (s.cur & 0x02) != 0x00
 end

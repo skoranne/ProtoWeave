@@ -19,6 +19,8 @@ cycle-accurate golden model used by the tests.
 | Clock | signed off at 22 ns (45.45 MHz) at all corners (slow corner +1.56 ns, about 48.9 MHz); about 53 MHz at the typical corner, so the 50 MHz used by the examples runs at typical conditions; the 10BASE-T lane needs 40 MHz. Constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
 | State machines | 4 (barrel, 12.5 M steps/s each at 50 MHz), each with 256 instructions, 4-word TX/RX FIFOs, X/Y/Z, ISR/OSR, ALU with Z/C flags, CRC-32 |
 | Fast serial lane | full-clock-rate SERDES: NRZ / NRZI / Manchester, bit stuffing, sync word, CRC, end-of-packet states, both-edge input sampling; frame buffers in stopped SMs' program memory. 10BASE-T Ethernet frames at a 40 MHz clock |
+| Coprocessors | linear-HE MAC (LWE mod 2^32: encrypted sums and weighted sums, n up to 511) and a FIX tag=value engine (parse and check, finalize, auto-reply on the lane); see [docs/COPROCESSORS.md](docs/COPROCESSORS.md) |
+| Learned protocols | learns timing, sync and response tables from a teacher device, then answers in its place; see [docs/LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md) |
 | Pins | 8 bidirectional (per-pin open drain), 7 outputs, 5 inputs, 8 virtual flag pins; host SPI on ui[7:5]/uo[7] |
 
 ## Documents
@@ -31,9 +33,11 @@ cycle-accurate golden model used by the tests.
 - [docs/PROTOCOL_COMPILER.md](docs/PROTOCOL_COMPILER.md): the protocol compiler: describe the interfaces in JSON or a
   table (UART family, SPI, I2C, USB, CAN, 10BASE-T, AXI4-Stream, 4-phase / 2-phase / credit NoC links, or your own
   protocol in a few lines of Julia) and get the chip image.
-- [docs/LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md): feasibility study of a learned protocol engine: show the
-  chip a device answering a master, and it learns to answer in its place (I2C, CAN, USB low speed; JuliaXLS RTL, not
-  in the tile).
+- [docs/COPROCESSORS.md](docs/COPROCESSORS.md): encrypted arithmetic (linear homomorphic encryption over LWE,
+  mod 2^32) and the FIX engine: parse and check, finalize, auto-reply to TestRequest on the lane.
+- [docs/LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md): the learned protocol engine: show the chip a device
+  answering a master, and it learns to answer in its place (I2C, CAN, USB low speed in the model; USB low speed on
+  the chip's pins in the core test).
 - [docs/FORMAL.md](docs/FORMAL.md): property checking from the ISA semantics (Lean proofs) through the Julia model
   to the RTL and the gate-level netlist.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md): verification plan and results, plus tool and AI use.
@@ -48,7 +52,9 @@ cycle-accurate golden model used by the tests.
 | `jx/pwc/` | protocol compiler (`pwc.jl` CLI, `ProtoWeaveCompiler.jl` module `PWC`, one file per protocol family) |
 | `jx/peers_generic.jl`, `jx/test_compiler.jl` | parameterised peers (UART, SPI, CAN node, pin monitor) and the compiler tests |
 | `examples/protocols/` | compiler specs (JSON and Markdown tables) and a user-defined protocol (`ws2812.jl`) |
-| `jx/learn/` | learned protocol engine study: `lpe.jl` (JuliaXLS), `lpe_sim.jl` (bus, teachers, host search), `test_lpe.jl`, `build_lpe.jl`, `rtl/lpe_core.v` |
+| `jx/pw_cop.jl`, `jx/test_cop.jl`, `jx/test_lpe_core.jl` | coprocessors (HE MAC, FIX engine), their tests, and the learned protocol engine's in-core test |
+| `tools/pwcop.py` | host side of the coprocessors: LWE client (keys, encrypt, decrypt), FIX build / check / templates |
+| `jx/learn/` | learned protocol engine (`lpe.jl` is in the core) and its study: `lpe.jl` (JuliaXLS), `lpe_sim.jl` (bus, teachers, host search), `test_lpe.jl`, `build_lpe.jl`, `rtl/lpe_core.v` |
 | `formal/` | Lean proofs, Julia-to-Lean conformance, SymbiYosys properties, RTL-vs-gate equivalence |
 | `jx/trace_equiv.jl` | replays all golden-model traces on the generated Verilog, every output on every clock |
 | `src/project.v` | TT top level: core + SRAM macros |

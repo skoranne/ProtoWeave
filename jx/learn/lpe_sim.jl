@@ -18,7 +18,7 @@ Chip() = Chip(lpe_reset(), zeros(UInt32, 512), 0x00000000,
               LpeOut(false, false, false, false, false, false, 0x0000, 0x00000000, 0x0000))
 
 function step!(ch::Chip, a::Bool, b::Bool, tact::Bool, tval::UInt8; hw=false, hreg=0x00, hdata=0x0000)
-    s, o = lpe_step(ch.s, LpeIn(a, b, tact, tval, ch.md, hw, UInt8(hreg), UInt16(hdata)))
+    s, o = lpe_step(ch.s, LpeIn(a, b, tact, tval, ch.md, hw, UInt8(hreg), UInt16(hdata), ch.s.sl == 0x00))
     k = Int(o.maddr & 0x01ff) + 1
     o.mwe && (ch.mem[k] = o.mdin)
     o.mre && (ch.md = ch.mem[k])
@@ -30,7 +30,7 @@ function hwrite!(ch, r, v)                         # the write is registered, th
     step!(ch, ch.s.qa, ch.s.qb, false, 0x00)
 end
 function hread(ch, r)
-    _, o = lpe_step(ch.s, LpeIn(ch.s.qa, ch.s.qb, false, 0x00, ch.md, false, UInt8(r), 0x0000))
+    _, o = lpe_step(ch.s, LpeIn(ch.s.qa, ch.s.qb, false, 0x00, ch.md, false, UInt8(r), 0x0000, false))
     return o.hrd
 end
 
@@ -82,7 +82,8 @@ function play!(ch::Chip, w::Stream, mode::Symbol, od::Bool)
         # the chip sees the pins (and the teacher wires) through two flip-flops
         sa = qa[1]; sb = qb[1]; st = qt[1]; sv = qv[1]
         qa[1] = qa[2]; qa[2] = ba; qb[1] = qb[2]; qb[2] = bb
-        qt[1] = qt[2]; qt[2] = mode == :teach ? w.tact[t] : false; qv[1] = qv[2]; qv[2] = w.tval[t]
+        qt[1] = qt[2]; qt[2] = mode == :teach ? w.tact[t] : false; qv[1] = qv[2]
+        qv[2] = (ba ? 0x01 : 0x00) | (bb ? 0x02 : 0x00)          # the teacher's levels are what the bus shows
         step!(ch, sa, sb, st, sv)
     end
     return A, B
@@ -361,7 +362,7 @@ function train_chip(base::UInt16, idle, train::Stream, h::Hyper; od, timing=noth
                    ch.s.pa, ch.s.pb, ch.s.pacc, ch.s.pn, ch.s.act, ch.s.c, ch.s.sym, ch.s.eq, ch.s.pos, ch.s.posd, ch.s.field,
                    ch.s.hist, ch.s.nsym, ch.s.armed, ch.s.rsp, ch.s.rpos, ch.s.skey, ch.s.k1, ch.s.k0, ch.s.kv, ch.s.cur,
                    ch.s.nxt, ch.s.ms, ch.s.mtr, ch.s.mk1, ch.s.mk0, ch.s.e1, ch.s.mw, ch.s.sl, ch.s.clr,
-                   ch.s.smpd, ch.s.tgq, ch.s.stq, ch.s.hw, ch.s.hwr, ch.s.hwd)
+                   ch.s.smpd, ch.s.tgq, ch.s.stq, ch.s.hw, ch.s.hwr, ch.s.hwd, ch.s.pins)
     end
     hwrite!(ch, 0x00, 0x05)                                            # clear the tables
     while ch.s.mode == 0x05

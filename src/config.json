@@ -1,6 +1,6 @@
 {
   "//": "PDN stripes matched to the SRAM's Metal4 power columns (see ttihp-cmos5l-sram-example).",
-  "PL_TARGET_DENSITY_PCT": 50,
+  "PL_TARGET_DENSITY_PCT": 74,
   "CLOCK_PERIOD": 22,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.15,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.12,
