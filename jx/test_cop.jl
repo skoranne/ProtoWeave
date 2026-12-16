@@ -82,7 +82,7 @@ cop_wait!(sim, reg, mask; maxc=400_000) = run_until!(s -> (s.s.cop.fst == 0x00 &
         got = hread!(sim, 0x300, n + 1)
         @test got == acc                                         # exact mod 2^32
         @test lwe_decrypt(s, got) == mod(sum(msgs .* ws), 256)
-        @test hread!(sim, G_ID)[1] == 0x4A585057 && hread!(sim, 0x487)[1] == 0x00040400
+        @test hread!(sim, G_ID)[1] == 0x4A585057 && hread!(sim, 0x487)[1] == 0x00040500
     end
 
     @testset "HE: n = 511 over all four quarters, noise sigma = 2^19.5 (the 128-bit regime), t = 16" begin

@@ -146,6 +146,7 @@ end
 
 include(joinpath(@__DIR__, "pw_cop.jl"))          # coprocessors: linear HE MAC, FIX engine
 include(joinpath(@__DIR__, "learn", "lpe.jl"))    # learned protocol engine (docs/LEARNED_PROTOCOLS.md)
+include(joinpath(@__DIR__, "pw_bist.jl"))         # built-in self-test and repair (docs/DFT.md)
 
 struct Top
     sm::NTuple{NSM,SM} # the ring: sm[1] is the head (SM number `slot`), sm[k] is SM (slot + k - 1) mod NSM
@@ -167,6 +168,8 @@ struct Top
     loom::Loom
     cop::Cop
     lpe::Lpe
+    bist::Bist
+    q3::UInt8          # physical SRAM quarter of the SM in the fetch slot (QMAP, loaded one clock ahead)
 end
 
 struct TopIn
@@ -189,8 +192,8 @@ end
 # Constants and reset
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
-const PW_VERSION = 0x00040400          # 4.4: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
-                                       # linear-HE MAC, FIX engine, learned protocol engine
+const PW_VERSION = 0x00040500          # 4.5: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
+                                       # linear-HE MAC, FIX engine, learned protocol engine, BIST and repair
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -208,7 +211,7 @@ loom_reset() = Loom(0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 
                     0x00000000, false, false, 0x0000, 0x00000000, 0x0000, 0x0000, false, false, 0x00, 0x0000)
 top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, 0xffffffff, 0x1f, host_reset(), 0x0000, 0x0000, 0x0000, 0x0000,
                   0x00000000, 0x00,
-                  0x00, 0x00000000, loom_reset(), cop_reset(), lpe_reset())
+                  0x00, 0x00000000, loom_reset(), cop_reset(), lpe_reset(), bist_reset(), 0x02)
 
 # ------------------------------------------------------------------------------------------------------------------
 # Bit helpers
@@ -960,8 +963,9 @@ function pw_step(s::Top, i::TopIn)
     nxt = s.sm[3]
     pw = h.pw; pwa = h.pwa; pwd = h.pwd; pr = h.pr; pra = h.pra; pp = h.pp
     hsel = pw && is_smreg(pwa) && UInt8((pwa >> 4) & 0x0003) == slot        # SM register write / TX push
-    imw = pw && is_imem(pwa) && UInt8((pwa >> 8) & 0x0003) == id3          # program write (dropped if running)
-    imr = pr && is_imem(pra) && UInt8((pra >> 8) & 0x0003) == id3 && !imw  # program read
+    q3 = s.q3                                              # its physical SRAM quarter (QMAP)
+    imw = pw && is_imem(pwa) && UInt8((pwa >> 8) & 0x0003) == q3           # program write (dropped if running)
+    imr = pr && is_imem(pra) && UInt8((pra >> 8) & 0x0003) == q3 && !imw   # program read
     # an SM register read waits for every earlier host action on the FIFOs (the marked and the pending RX pop)
     smr = pr && is_smreg(pra) && UInt8((pra >> 4) & 0x0003) == slot && h.ppop == 0x00 && pp == 0x00 && !pw
     popnow = pp != 0x00 && (pp & 0x03) == slot
@@ -980,6 +984,7 @@ function pw_step(s::Top, i::TopIn)
             gr == 0x4 ? s.time : gr == 0x5 ? PW_ID : gr == 0x6 ? ens : gr == 0x7 ? PW_VERSION :
             gr <= 0x12 ? loom_read(s.loom, UInt8(gr)) : cop_read(s.cop, gr)
     rdata = is_glob(hra) ? gread : is_lpe(hra) ? UInt32(lpe_read(s.lpe, UInt8(hra & 0x000f))) :
+            is_bist(hra) ? bist_read(s.bist, hra & 0x000f) :
             (is_imem(hra) || is_smreg(hra)) ? rbuf : 0x00000000
     tsh = hr ? rdata : tsh
     if hr                                                  # an RX FIFO word is popped only once it is clocked out
@@ -991,23 +996,28 @@ function pw_step(s::Top, i::TopIn)
     wr = imw && stopped3
     rd = imr && stopped3
     # the fast serial lane uses the slot when its SM is stopped and the host does not
-    lr = loom_step(s.loom, pins, epins, i.m, id3, stopped3 && !imw && !imr)
+    lr = loom_step(s.loom, pins, epins, i.m, q3, stopped3 && !imw && !imr)
     lm = lr[2]
     # the coprocessors use the slot when the lane does not (FIX before HE); requests come from their registers
     # the learned protocol engine next (it has a deadline: the next slot), then the coprocessors
     lq = lpe_req(s.lpe)
-    gl = lq[1] && UInt8((lq[2] >> 8) & 0x0003) == id3 && stopped3 && !imw && !imr && !lm.rd && !lm.wr
-    cq = cop_req(s.cop)
+    gl = lq[1] && UInt8((lq[2] >> 8) & 0x0003) == q3 && stopped3 && !imw && !imr && !lm.rd && !lm.wr
+    cq0 = cop_req(s.cop)
+    # the memory BIST shares the HE engine's leg of the multiplexer (they never run together)
+    bq = bist_req(s.bist)
+    bact = s.bist.act
+    cq = bact ? (cq0[1], cq0[2], cq0[3], cq0[4], bq[1], bq[2], bq[3], bq[4]) : cq0
     cfree = stopped3 && !imw && !imr && !lm.rd && !lm.wr && !gl
-    gf = cq[1] && UInt8((cq[2] >> 8) & 0x0003) == id3 && cfree
-    gh = cq[5] && UInt8((cq[6] >> 8) & 0x0003) == id3 && cfree && !gf
+    gf = cq[1] && UInt8((cq[2] >> 8) & 0x0003) == q3 && cfree
+    gh = cq[5] && UInt8((cq[6] >> 8) & 0x0003) == q3 && cfree && !gf
     cwr = (gf && cq[3]) || (gh && cq[7])
-    maddr = wr ? ((UInt16(id3) << 8) | (pwa & 0x00ff)) : rd ? ((UInt16(id3) << 8) | (pra & 0x00ff)) :
-            (lm.rd || lm.wr) ? lm.addr : gl ? lq[2] : gf ? cq[2] : gh ? cq[6] : ((UInt16(id3) << 8) | UInt16(nxt.pc))
+    maddr = wr ? ((UInt16(q3) << 8) | (pwa & 0x00ff)) : rd ? ((UInt16(q3) << 8) | (pra & 0x00ff)) :
+            (lm.rd || lm.wr) ? lm.addr : gl ? lq[2] : gf ? cq[2] : gh ? cq[6] : ((UInt16(q3) << 8) | UInt16(nxt.pc))
     mwe = wr || lm.wr || cwr || (gl && lq[3])
     mdin = lm.wr ? lm.data : (gl && lq[3]) ? lq[4] : (gf && cq[3]) ? cq[4] : (gh && cq[7]) ? cq[8] : pwd
     rcap = imr
-    cr = cop_step(s.cop, i.m, gf, gh, s.loom.rdone, s.loom.rbits)
+    cr = cop_step(s.cop, i.m, gf, gh && !bact, s.loom.rdone, s.loom.rbits)
+    nb0 = bist_step(s.bist, gh && bact, i.m)
 
     # ---- commit the head, apply SMEN to the whole ring, rotate ----
     gw = hw && is_glob(hwa)
@@ -1024,12 +1034,19 @@ function pw_step(s::Top, i::TopIn)
     nloom0 = loom_cmd(lr[1], gw && gwr >= 0x0008 && gwr <= 0x0012, UInt8(gwr), hwd, o.lcmd, o.lval)
     nloom = cr[2] ? loom_tx(nloom0, cr[3], cr[4]) : nloom0       # the FIX engine sends a finalized message
     smen = gw && gwr == 0x6
-    nh = sm_commit(head, r1[1], o, slot, hsel, pwa & 0x000f, pwd, popnow, smen, hwd)
-    ring = (sm_smen(s.sm[2], (slot + 0x01) & 0x03, smen, hwd), sm_smen(s.sm[3], (slot + 0x02) & 0x03, smen, hwd),
-            sm_smen(s.sm[4], (slot + 0x03) & 0x03, smen, hwd), nh)
+    smenv = hwd & ~UInt32(s.bist.fence)                   # FENCE: a marked state machine cannot be enabled
+    nh = sm_commit(head, r1[1], o, slot, hsel, pwa & 0x000f, pwd, popnow, smen, smenv)
+    nhf = ((s.bist.fence >> slot) & 0x01) != 0x00 ? sm_halt(nh) : nh    # a fenced SM is held stopped
+    ring = (sm_smen(s.sm[2], (slot + 0x01) & 0x03, smen, smenv), sm_smen(s.sm[3], (slot + 0x02) & 0x03, smen, smenv),
+            sm_smen(s.sm[4], (slot + 0x03) & 0x03, smen, smenv), nhf)
+    # BIST registers; the MISR takes ring stage 4 (the SM that committed last clock) from the registers
+    k4 = (slot + 0x03) & 0x03
+    nbist = bist_cmd(nb0, hw && is_bist(hwa), hwa & 0x000f, hwd, ((s.bist.mmask >> k4) & 0x01) != 0x00 && s.sm[4].en,
+                     sm_sig(s.sm[4]))
+    nq3 = (s.bist.qmap >> (((slot + 0x03) & 0x03) << 1)) & 0x03
 
     # ---- pending host state: new host events (at most one per SPI word) are applied from the next cycle on ----
-    hwp = hw && !is_glob(hwa) && !is_lpe(hwa)
+    hwp = hw && !is_glob(hwa) && !is_lpe(hwa) && !is_bist(hwa)
     npw = hwp ? true : (pw && !(hsel || imw))
     npwa = hwp ? hwa : pwa
     npwd = hwp ? hwd : pwd
@@ -1058,7 +1075,7 @@ function pw_step(s::Top, i::TopIn)
 
     nhst = Host(sck, phase, bitc, cmd, addr, sh, tsh, rbuf, rcap, ppop, npw, npwa, npwd, npr, npra, npp)
     ns = Top(ring, (slot + 0x01) & 0x03, i.m, ~i.m, UInt8(i.m & 0x0000001f), nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, i.ein, s.e1, pout,
-             poe8, od, s.time + 0x00000001, nloom, ncop, nlpe)
+             poe8, od, s.time + 0x00000001, nloom, ncop, nlpe, nbist, nq3)
     return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin)
 end
 
@@ -1082,6 +1099,10 @@ function pad_out(s::Top)
     uo = UInt8((padout >> 8) & 0x0000007f) | (bit(s.host.tsh, 31) ? 0x80 : 0x00)
     return uo, uio_out, uio_oe
 end
+
+@inline sm_halt(n::SM) = SM(false, false, n.stalled, n.pc, n.dly, n.divcnt, n.divacc, n.x, n.y, n.z, n.isr, n.isrc,
+                            n.osr, n.osrc, n.crc, n.fz, n.fc, n.tx, n.rx, n.divint, n.divfrac, n.pinctrl, n.wrap,
+                            n.emisc, n.shiftctrl, n.crcpoly, n.crcmsb, n.crcchk)
 
 # SMEN on a ring stage that is not executing: enable bit and divider phase reset only.
 @inline function sm_smen(n3::SM, k::UInt8, smen::Bool, v::UInt32)

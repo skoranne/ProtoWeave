@@ -21,12 +21,15 @@ mutable struct PWSim
     pull::UInt8                     # level of an undriven uio line (pull-ups; a 0 bit is a pull-down)
     emask::UInt16                   # pins ({ui, uio} bits) whose level half a clock before this edge a peer set ...
     eval::UInt16                    # ... to this (else that level is the one at the edge)
+    sa0::Dict{Int,UInt32}           # SRAM fault model (BIST tests): word -> bits stuck at 0 / at 1
+    sa1::Dict{Int,UInt32}
+    post::Any                       # nothing, or f(::Top) -> Top applied after every clock (logic fault injection)
 end
 
 function PWSim()
     PWSim(top_reset(), zeros(UInt32, 1024), 0x00000000, 0x80, 0x1f, 0x00, 0x00, 0xff, 0,
           Any[], 0, nothing, get(ENV, "PW_RECORD", "") == "" ? nothing : (push!(ALL_TRACES, Tuple{TopIn,TopOut}[]); ALL_TRACES[end]),
-          0xff, 0x0000, 0x0000)
+          0xff, 0x0000, 0x0000, Dict{Int,UInt32}(), Dict{Int,UInt32}(), nothing)
 end
 const ALL_TRACES = Vector{Vector{Tuple{TopIn,TopOut}}}()
 const REC_MAX = Ref(parse(Int, get(ENV, "PW_RECORD_MAX", "1500000")))
@@ -67,9 +70,10 @@ function cycle!(sim::PWSim)
     if o.mwe
         sim.mem[Int(o.maddr & 0x03ff) + 1] = o.mdin
     else
-        sim.dout = sim.mem[Int(o.maddr & 0x03ff) + 1]
+        w = Int(o.maddr & 0x03ff)
+        sim.dout = (sim.mem[w + 1] & ~get(sim.sa0, w, 0x00000000)) | get(sim.sa1, w, 0x00000000)
     end
-    sim.s = ns
+    sim.s = sim.post === nothing ? ns : sim.post(ns)
     sim.cyc += 1
     return o
 end

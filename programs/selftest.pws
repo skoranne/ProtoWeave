@@ -1,0 +1,36 @@
+; Logic self-test (docs/DFT.md): exercises the ALU (all operations, flags), shifts in both directions, the CRC unit,
+; MOV variants, conditional jumps and loop counters. It needs no pins and no host traffic, so a fault-free state
+; machine always produces the same state sequence. The BIST MISR compacts that sequence; the expected signature
+; comes from the golden model (jx/test_bist.jl). It ends with HALT, so the number of compacted states does not
+; depend on when the host stops the machines.
+.program selftest
+.crc poly=0xEDB88320 init=0xFFFFFFFF check=0xDEBB20E3
+.shift out=right in=left
+    set x, 0x1234
+    set y, 0x0abc
+    set z, 40
+loop:
+    add x, y
+    xor y, x
+    shl x, 3
+    or  x, 0x55
+    shr y, 1
+    and y, 0xf3
+    sub x, z
+    par z, x
+    crc x
+    crc y
+    mov isr, ::x
+    mov osr, ~y
+    out x, 5
+    in  y, 3
+    cmp x, y
+    jmp c, skip
+    tst y, 0x80
+    add y, 17
+skip:
+    mov y, crc
+    jmp z--, loop
+    mov x, crchi
+    ld  z, 0x2b
+    halt

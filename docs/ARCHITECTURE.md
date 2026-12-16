@@ -115,6 +115,7 @@ SPI mode 0, MSB first, SCK <= clk/16, CS_n low for the whole frame. Word address
 | `0x400 + 16*sm + r` | SM registers |
 | `0x480 + r` | global registers (r = 0-7), fast lane (r = 8-18), HE MAC (r = 19-21), FIX engine (r = 22-31) |
 | `0x4A0 + r` | learned protocol engine (r = 0-11) |
+| `0x4B0 + r` | built-in self-test and repair (r = 0-9, [DFT.md](DFT.md)) |
 
 SM registers:
 
@@ -146,7 +147,7 @@ Globals:
 | 4 | TIME | free-running clock counter |
 | 5 | ID | `0x4A585057` "JXPW" |
 | 6 | SMEN | [3:0] enable mask (start SMs together), [11:8] divider phase reset |
-| 7 | VERSION | `0x00040400` |
+| 7 | VERSION | `0x00040500` |
 
 Fast lane:
 

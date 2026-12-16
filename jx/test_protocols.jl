@@ -499,3 +499,6 @@ include(joinpath(@__DIR__, "test_cop.jl"))
 
 # learned protocol engine in the core
 include(joinpath(@__DIR__, "test_lpe_core.jl"))
+
+# built-in self-test and repair
+include(joinpath(@__DIR__, "test_bist.jl"))
