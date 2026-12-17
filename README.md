@@ -1,38 +1,104 @@
-![](../../workflows/gds/badge.svg) ![](../../workflows/docs/badge.svg) ![](../../workflows/test/badge.svg)
+<p align="center">
+  <img src="docs/datasheet/chip.png" alt="ProtoWeave layout: IHP SG13CMOS5L, 8x4 Tiny Tapeout tiles, 1724 x 711 µm. The 4 KB SRAM macro is at the lower left; the rest is about 96,000 standard cells." width="100%">
+</p>
 
-# ProtoWeave: a reprogrammable protocol engine (Tiny Tapeout IHP, SG13CMOS5L)
+<h1 align="center">ProtoWeave</h1>
 
-**Datasheet:** [docs/DATASHEET.md](docs/DATASHEET.md)
+<p align="center"><b>One chip, any protocol.<br>
+Program it, compile it from a table, or let it learn by watching. Then let it compute on encrypted data and trade FIX on the wire.</b></p>
 
-![ProtoWeave layout: IHP SG13CMOS5L, 8x4 Tiny Tapeout tiles, 1724 x 711 um; the 4 KB SRAM macro is at the lower left](docs/datasheet/chip.png)
+<p align="center">
+  Tiny Tapeout · IHP SG13CMOS5L · 8x4 tiles · entry for the Jane Street Protocol Emulator ASIC competition<br>
+  <img src="../../workflows/gds/badge.svg" alt="gds"> <img src="../../workflows/docs/badge.svg" alt="docs"> <img src="../../workflows/test/badge.svg" alt="test">
+</p>
 
-ProtoWeave is an entry for the Jane Street protocol emulator ASIC competition. It does three jobs:
-- it runs protocols written as programs;
-- it learns protocols it has never been programmed for;
-- it computes on encrypted data.
+<p align="center">
+  <a href="docs/DATASHEET.md"><b>Datasheet</b></a> ·
+  <a href="docs/PROTOCOL_COMPILER.md">Protocol compiler</a> ·
+  <a href="docs/LEARNED_PROTOCOLS.md">Learned protocols</a> ·
+  <a href="docs/COPROCESSORS.md">Encrypted compute and FIX</a> ·
+  <a href="docs/DFT.md">Self-test and repair</a> ·
+  <a href="docs/ARCHITECTURE.md">Architecture</a> ·
+  <a href="docs/VERIFICATION.md">Verification</a>
+</p>
 
-Everything lives in one 8x4-tile design: four barrel state machines, a full-rate serial lane, three coprocessors and
-built-in test and repair. All of it shares one 4 KB SRAM.
+## At a glance
 
-**How it is built.** The hardware is written in **Julia** and compiled to Verilog by
-**[JuliaXLS](https://juliaxls.ai)**. The whole chip is one pure function,
-`pw_step(state, inputs) -> (state, outputs)` ([`jx/pw_core.jl`](jx/pw_core.jl)). The same function is both:
-- the synthesis source, through XLS IR, then Verilog, then LibreLane GDS;
-- the cycle-accurate golden model that every test, trace replay and proof checks against.
+| **4** | **1** | **~96 k** | **42.55 MHz** |
+|:---:|:---:|:---:|:---:|
+| protocol state machines running at once | shared 4 KB SRAM for programs, frames, tables, ciphertexts | cells on 1.23 mm² (8x4 tiles) | signed off at all corners, DRC/LVS clean; 50 MHz in progress |
+| **12+** | **100 / 100** | **n = 511** | **0** |
+| protocol families with checked examples, UART to USB 1.1 and 10BASE-T | unseen transactions answered after learning I2C, CAN and USB | LWE ciphertext length of the on-chip homomorphic MAC (128-bit security size) | mismatches in 8.8 M clocks of trace replay, RTL against the golden model |
 
-## Highlights
+## What makes it different
+
+> **1. Protocols are software.** Four PIO-style state machines share one execute datapath as a barrel, and a
+> full-rate SERDES lane runs beside them. Load a new protocol over SPI at run time: UART, SPI, I2C, CAN, a USB 1.1
+> low-speed device, 10BASE-T auto-negotiation and Ethernet frames, AXI4-Stream, NoC links, WS2812. No new silicon.
+
+> **2. A protocol compiler, from a table to a chip image.** Write one row per interface; the compiler allocates
+> state machines and pins, computes the clock dividers (error typically under 0.01 %), generates and assembles the
+> programs, and emits the host's chip image. A new protocol family is a few lines of Julia.
+
+> **3. It learns protocols it was never programmed for.** Show it a real device answering a master. The learned
+> protocol engine recovers the bit time to 1/16 clock, the frame sync and the response tables, then answers in the
+> device's place: 100/100 unseen I2C, CAN and USB low-speed transactions in the study, and USB low speed learned
+> through the chip's own pins in the core test. No protocol-specific logic in the hardware.
+
+> **4. Confidential compute on the wire.** A linear homomorphic-encryption MAC adds LWE ciphertexts (mod 2^32, n up
+> to 511) and multiplies them by plain weights without the key: encrypted sums, VWAP numerators and linear scores.
+
+> **5. FIX at line rate.** A FIX tag=value engine parses one byte a clock, checks BodyLength, CheckSum and
+> MsgSeqNum, extracts a chosen tag, finalizes outbound messages, and answers a TestRequest with a valid Heartbeat on
+> the lane by itself, with no host in the loop.
+
+> **6. It tests and repairs itself.** Tiny Tapeout inserts no scan chains, so the chip brings its own: March C-
+> memory BIST, logic-BIST signatures per state machine, SRAM quarter remapping and state-machine fencing. A
+> manufactured part finds its bad blocks and keeps working around them.
+
+> **7. Written in Julia, verified down to the gates.** The whole chip is one pure Julia function,
+> `pw_step(state, inputs) -> (state, outputs)` ([`jx/pw_core.jl`](jx/pw_core.jl)), compiled to Verilog by
+> **[JuliaXLS](https://juliaxls.ai)**. The same function is the golden model for 285 tests against independent
+> protocol peers, Lean proofs and SymbiYosys properties, and every trace is replayed on the generated RTL.
+
+## The protocol compiler in 30 seconds
+
+```text
+clock_hz = 50M
+| name    | protocol | sm | pins                             | params                            |
+|---------|----------|----|----------------------------------|-----------------------------------|
+| console | uart_tx  |    | tx=uo0                           | baud=115200                       |
+| gps     | uart_rx  |    | rx=ui0                           | baud=9600 data_bits=7 parity=even |
+| flash   | spi_ctrl |    | sck=uo1 mosi=uo2 miso=ui1 cs=uo3 | sck_hz=1M mode=0 bits=8           |
+| sensor  | i2c_ctrl |    | sda=uio0 scl=uio1                | scl_hz=100k                       |
+```
+
+```sh
+julia --project=<env> jx/pwc/pwc.jl examples/protocols/mixed.md -o out/   # -> out/image.json, report, .pws programs
+```
+
+```python
+pw = ProtoWeave(xfer)                        # tools/pwhost.py, any SPI transport
+img = pw.load_image("out/image.json")        # stop, load, configure, start all four state machines together
+pw.push(pw.channel_sm(img, "console", "tx"), b"hello")
+```
+
+Four protocols on four state machines, pins checked for conflicts, `console` at 115,207 baud (0.006 % error),
+90 golden-model compiler tests against independent peers. Details: [docs/PROTOCOL_COMPILER.md](docs/PROTOCOL_COMPILER.md).
+
+## Inside the chip
+
+<p align="center"><img src="docs/datasheet/block_diagram.svg" alt="ProtoWeave functional block diagram" width="100%"></p>
 
 | | |
 |---|---|
-| **Many complex protocols, at once** | Four state machines run four different protocols at the same time (for example UART TX, UART RX 7E1, SPI mode 0 and I2C), while the fast lane carries 10BASE-T Ethernet frames. Checked protocols range from UART to a USB 1.1 low-speed device, 10BASE-T auto-negotiation, CAN and NoC links. |
-| **Protocol compiler** | Describe the interfaces in a JSON file or a Markdown table. The compiler allocates state machines and pins, computes the clock dividers (rate error typically under 0.01 %), generates and assembles the programs, and emits the host's chip image. |
-| **Learning** | The learned protocol engine watches a real device answer a master, learns the bit time, the sync pattern and response tables, then answers in the device's place. It answers 100/100 unseen I2C, CAN and USB low-speed transactions correctly in the study, and learns USB low speed through the chip's own pins in the core test. |
-| **Encrypted compute and finance** | A linear homomorphic-encryption MAC over LWE ciphertexts (n up to 511) and a FIX engine that checks, finalizes and answers FIX messages on the wire by itself. |
-| **Built-in self-test and repair** | March C- memory BIST, logic-BIST signatures per state machine, SRAM quarter remapping and state-machine fencing. A manufactured chip finds its own bad blocks and works around them. |
-| **Low power** | The program SRAM is enabled only for accesses the core uses (0.4–12 % of clocks for typical protocols, 0 % when idle, instead of 100 %), and synthesis puts a clock gate on every register group with an enable (39 % of the flip-flops, −4.4 % cell area, −30 % estimated power). |
-| **Full use of the area** | Every block shares one execute datapath and one 4 KB SRAM. The tile goes from 45 % std-cell use (protocol engine alone) to about 72 %. |
-| **JuliaXLS + physical flow** | One Julia function is the RTL source and the golden model. XLS operator sharing and SDC (ILP-optimal) scheduling, hand pipelining for a single-cycle state machine, an RTL-level timing predictor calibrated on routed runs, and LibreLane sign-off. |
-| **Verified** | Lean proofs, SymbiYosys properties, 285 golden-model tests against independent protocol peers, and every trace replayed on the generated Verilog (55 traces, 8.8 M clocks, 0 mismatches). |
+| **Silicon** | IHP SG13CMOS5L, 8x4 Tiny Tapeout tiles, die 1724.16 x 710.64 µm, one 1024 x 32 SRAM macro, ~96 k cells at 67.6 % utilisation |
+| **Clock** | 42.55 MHz (23.5 ns) signed off at the slow, typical and fast corners, 0 DRC, LVS and antenna clean (full Tiny Tapeout CI). With the timing-restructured RTL, setup closes at 50 MHz (20 ns); hold closure at 50 MHz is in progress |
+| **Power** | about 13 mW typical at 40 MHz (default activity); SRAM enabled only for used accesses; clock gates on 39 % of the flip-flops |
+| **Pins** | 8 bidirectional (per-pin open drain), 7 outputs, 5 inputs, 8 virtual flag pins; host SPI on ui[7:5] / uo[7]; QFN-64 on the Tiny Tapeout IHP breakout ([pinout](docs/datasheet/pinout.svg)) |
+
+Everything above is specified in the **[datasheet](docs/DATASHEET.md)**: pin functions, electrical and timing
+characteristics, the host SPI protocol, the full register map with bit fields and reset values, and the instruction set.
 
 ## Why ProtoWeave
 
@@ -268,7 +334,7 @@ BIST.
 | | |
 |---|---|
 | Tiles | 8x4 (1724 x 711 um), IHP SG13CMOS5L, 1 x RM_IHPSG13_1P_1024x32 SRAM |
-| Clock | run J (protocol engine): signed off at 22 ns (45.45 MHz) at all corners. With the coprocessors, the learned engine and the BIST: hardening at 22 ns in progress. Constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
+| Clock | full chip signed off at 23.5 ns (42.55 MHz) at all corners (Tiny Tapeout CI: gds, precheck, gate-level test); setup closes at 20 ns with the restructured RTL, hold closure at 50 MHz in progress. Constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
 | State machines | 4 (barrel, 12.5 M steps/s each at 50 MHz), each with 256 instructions, 4-word TX/RX FIFOs, X/Y/Z, ISR/OSR, ALU with Z/C flags, CRC-32 |
 | Fast serial lane | full-clock-rate SERDES: NRZ / NRZI / Manchester, bit stuffing, sync word, CRC, end-of-packet states, both-edge input sampling; frame buffers in stopped SMs' program memory. 10BASE-T Ethernet frames at a 40 MHz clock |
 | Coprocessors | linear-HE MAC (LWE mod 2^32: encrypted sums and weighted sums, n up to 511) and a FIX tag=value engine (parse and check, finalize, auto-reply on the lane); see [docs/COPROCESSORS.md](docs/COPROCESSORS.md) |
