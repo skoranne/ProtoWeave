@@ -186,14 +186,17 @@ struct TopOut
     mwe::Bool          # program SRAM write enable
     maddr::UInt16      # program SRAM address (10 bits: sm << 8 | index)
     mdin::UInt32       # SRAM write data (shared)
+    men::Bool          # program SRAM enable: off in a clock with no access the core will use (the macro then draws
+                       # no access power and holds its output)
 end
 
 # ------------------------------------------------------------------------------------------------------------------
 # Constants and reset
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
-const PW_VERSION = 0x00040500          # 4.5: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
-                                       # linear-HE MAC, FIX engine, learned protocol engine, BIST and repair
+const PW_VERSION = 0x00040600          # 4.6: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
+                                       # linear-HE MAC, FIX engine, learned protocol engine, BIST and repair,
+                                       # SRAM enable gating
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -230,6 +233,16 @@ end
         m = UInt8(k) < n ? m | (UInt16(1) << k) : m
     end
     return m
+end
+# rotl32(mask32(n), b) without a shifter: bit k is set when (k - b) mod 32 < n, i.e. the thermometer of the end
+# b + n minus the thermometer of the start b (wrapping past bit 31). Three comparator banks, no shifter. Not used in
+# pw_step: in the full design it saves no area after synthesis (docs/OPERATOR_SHARING.md); jx/why_shifter.jl.
+@inline function rotmask32(n::UInt8, b::UInt8)
+    bb = b & 0x1f
+    n >= 0x20 && return 0xffffffff
+    e = bb + n                                   # <= 62
+    lo = mask32(bb)
+    return e <= 0x20 ? mask32(e) & ~lo : ~lo | mask32(e - 0x20)
 end
 @inline rotl32(x::UInt32, b::UInt8) = (x << (b & 0x1f)) | (x >> ((0x20 - (b & 0x1f)) & 0x3f))
 @inline rotr32(x::UInt32, b::UInt8) = (x >> (b & 0x1f)) | (x << ((0x20 - (b & 0x1f)) & 0x3f))
@@ -1037,13 +1050,23 @@ function pw_step(s::Top, i::TopIn)
     smenv = hwd & ~UInt32(s.bist.fence)                   # FENCE: a marked state machine cannot be enabled
     nh = sm_commit(head, r1[1], o, slot, hsel, pwa & 0x000f, pwd, popnow, smen, smenv)
     nhf = ((s.bist.fence >> slot) & 0x01) != 0x00 ? sm_halt(nh) : nh    # a fenced SM is held stopped
-    ring = (sm_smen(s.sm[2], (slot + 0x01) & 0x03, smen, smenv), sm_smen(s.sm[3], (slot + 0x02) & 0x03, smen, smenv),
-            sm_smen(s.sm[4], (slot + 0x03) & 0x03, smen, smenv), nhf)
+    ring = (sm_smen(s.sm[2], (slot + 0x01) & 0x03, smen, smenv, true),
+            sm_smen(s.sm[3], (slot + 0x02) & 0x03, smen, smenv, false),
+            sm_smen(s.sm[4], (slot + 0x03) & 0x03, smen, smenv, false), nhf)
     # BIST registers; the MISR takes ring stage 4 (the SM that committed last clock) from the registers
     k4 = (slot + 0x03) & 0x03
     nbist = bist_cmd(nb0, hw && is_bist(hwa), hwa & 0x000f, hwd, ((s.bist.mmask >> k4) & 0x01) != 0x00 && s.sm[4].en,
                      sm_sig(s.sm[4]))
     nq3 = (s.bist.qmap >> (((slot + 0x03) & 0x03) << 1)) & 0x03
+
+    # ---- SRAM enable (power): the fetch for SM slot+2 is made only if that SM will execute at the head two clocks
+    # later: running, its instruction valid, no delay pending and its divider ticking (divcnt = 0, or a divider phase
+    # reset by SMEN now). Ring stages do not count, so divcnt and dly are those it will have at the head. A slow SM
+    # (115200 baud at 50 MHz: one step in 14 turns) then reads the SRAM once per step, and stopped SMs never. Host,
+    # lane, LPE, FIX, HE and MBIST accesses enable it as before. When it is off the macro holds its output; nothing
+    # reads it then.
+    need3 = nxt.en && nxt.valid && nxt.dly == 0x00 && (nxt.divcnt == 0x0000 || (smen && bit(smenv, id3 + 0x08)))
+    men = need3 || imr || wr || lm.rd || lm.wr || gl || gf || gh
 
     # ---- pending host state: new host events (at most one per SPI word) are applied from the next cycle on ----
     hwp = hw && !is_glob(hwa) && !is_lpe(hwa) && !is_bist(hwa)
@@ -1076,7 +1099,7 @@ function pw_step(s::Top, i::TopIn)
     nhst = Host(sck, phase, bitc, cmd, addr, sh, tsh, rbuf, rcap, ppop, npw, npwa, npwd, npr, npra, npp)
     ns = Top(ring, (slot + 0x01) & 0x03, i.m, ~i.m, UInt8(i.m & 0x0000001f), nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, i.ein, s.e1, pout,
              poe8, od, s.time + 0x00000001, nloom, ncop, nlpe, nbist, nq3)
-    return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin)
+    return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin, men)
 end
 
 # Pad outputs from the state. While the lane transmits it drives its P (and N) pins, overriding the state machines.
@@ -1105,11 +1128,15 @@ end
                             n.emisc, n.shiftctrl, n.crcpoly, n.crcmsb, n.crcchk)
 
 # SMEN on a ring stage that is not executing: enable bit and divider phase reset only.
-@inline function sm_smen(n3::SM, k::UInt8, smen::Bool, v::UInt32)
+# `f2`: the stage after the fetch. Its fetch was skipped if its divider was not about to tick; a phase reset now makes
+# it tick at the head next clock, so its instruction is invalid (it is read in the next turn). Only a phase reset of
+# a running SM can do this; SMEN normally starts stopped SMs, whose instruction is invalid anyway.
+@inline function sm_smen(n3::SM, k::UInt8, smen::Bool, v::UInt32, f2::Bool)
     e = bit(v, k)
     rd = bit(v, k + 0x08)
     en = smen ? e : n3.en
-    return SM(en, en && n3.valid, n3.stalled, n3.pc, n3.dly, (smen && rd) ? 0x0000 : n3.divcnt,
+    inv = f2 && smen && rd && n3.divcnt != 0x0000 && n3.dly == 0x00
+    return SM(en, en && n3.valid && !inv, n3.stalled, n3.pc, n3.dly, (smen && rd) ? 0x0000 : n3.divcnt,
               (smen && rd) ? 0x00 : n3.divacc, n3.x, n3.y, n3.z, n3.isr, n3.isrc, n3.osr, n3.osrc, n3.crc, n3.fz,
               n3.fc, n3.tx, n3.rx, n3.divint, n3.divfrac, n3.pinctrl, n3.wrap, n3.emisc, n3.shiftctrl, n3.crcpoly,
               n3.crcmsb, n3.crcchk)

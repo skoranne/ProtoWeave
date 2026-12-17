@@ -16,6 +16,20 @@ built-in test and repair. All of it shares one 4 KB SRAM.
 - the synthesis source, through XLS IR, then Verilog, then LibreLane GDS;
 - the cycle-accurate golden model that every test, trace replay and proof checks against.
 
+## Highlights
+
+| | |
+|---|---|
+| **Many complex protocols, at once** | Four state machines run four different protocols at the same time (for example UART TX, UART RX 7E1, SPI mode 0 and I2C), while the fast lane carries 10BASE-T Ethernet frames. Checked protocols range from UART to a USB 1.1 low-speed device, 10BASE-T auto-negotiation, CAN and NoC links. |
+| **Protocol compiler** | Describe the interfaces in a JSON file or a Markdown table. The compiler allocates state machines and pins, computes the clock dividers (rate error typically under 0.01 %), generates and assembles the programs, and emits the host's chip image. |
+| **Learning** | The learned protocol engine watches a real device answer a master, learns the bit time, the sync pattern and response tables, then answers in the device's place. It answers 100/100 unseen I2C, CAN and USB low-speed transactions correctly in the study, and learns USB low speed through the chip's own pins in the core test. |
+| **Encrypted compute and finance** | A linear homomorphic-encryption MAC over LWE ciphertexts (n up to 511) and a FIX engine that checks, finalizes and answers FIX messages on the wire by itself. |
+| **Built-in self-test and repair** | March C- memory BIST, logic-BIST signatures per state machine, SRAM quarter remapping and state-machine fencing. A manufactured chip finds its own bad blocks and works around them. |
+| **Low power** | The program SRAM is enabled only for accesses the core uses (0.4–12 % of clocks for typical protocols, 0 % when idle, instead of 100 %), and synthesis puts a clock gate on every register group with an enable (39 % of the flip-flops, −4.4 % cell area, −30 % estimated power). |
+| **Full use of the area** | Every block shares one execute datapath and one 4 KB SRAM. The tile goes from 45 % std-cell use (protocol engine alone) to about 72 %. |
+| **JuliaXLS + physical flow** | One Julia function is the RTL source and the golden model. XLS operator sharing and SDC (ILP-optimal) scheduling, hand pipelining for a single-cycle state machine, an RTL-level timing predictor calibrated on routed runs, and LibreLane sign-off. |
+| **Verified** | Lean proofs, SymbiYosys properties, 285 golden-model tests against independent protocol peers, and every trace replayed on the generated Verilog (55 traces, 8.8 M clocks, 0 mismatches). |
+
 ## Why ProtoWeave
 
 ### 1. Versatile: protocols are software
@@ -41,15 +55,49 @@ The host loads programs over SPI at run time, so new protocols need no new silic
 - AXI4-Stream, and 4-phase / 2-phase / credit NoC links;
 - WS2812.
 
-**The protocol compiler** ([PROTOCOL_COMPILER.md](docs/PROTOCOL_COMPILER.md)) turns a JSON or Markdown table of
-interfaces into the chip image. A new protocol family takes a few lines of Julia.
+**Several protocols at once.** Each state machine runs its own program at its own rate, so one chip can be a UART
+console, a 7E1 GPS receiver, an SPI flash controller and an I2C sensor master at the same time, while the fast lane
+receives and sends Ethernet frames. The complex protocols are full implementations, not demos:
+- **USB 1.1 low speed:** SYNC detection, NRZI, bit stuffing, EOP and CRC16 on a state machine, with the ACK / NAK /
+  IN replies sent inside the bus turnaround deadline;
+- **10BASE-T:** normal link pulses and fast-link-pulse auto-negotiation (code words, acknowledge, resolution) on the
+  state machines, and Manchester frames with CRC-32 (ARP and ping replies) on the fast lane;
+- **CAN:** a transmitter with bitwise arbitration and an ACK check, and a listen-only receiver that resynchronises on
+  every edge (CRC-15 and bit stuffing in `tools/pwcan.py`);
+- **NoC links:** 4-phase and 2-phase handshakes and credit-based flow control, and AXI4-Stream.
+
+### 2. The protocol compiler: from a table to a chip image
+
+**The input** ([PROTOCOL_COMPILER.md](docs/PROTOCOL_COMPILER.md)) is a JSON file or a Markdown table, one row per
+interface:
+
+```
+clock_hz = 50M
+| name    | protocol | sm | pins                             | params                            |
+|---------|----------|----|----------------------------------|-----------------------------------|
+| console | uart_tx  |    | tx=uo0                           | baud=115200                       |
+| gps     | uart_rx  |    | rx=ui0                           | baud=9600 data_bits=7 parity=even |
+| flash   | spi_ctrl |    | sck=uo1 mosi=uo2 miso=ui1 cs=uo3 | sck_hz=1M mode=0 bits=8           |
+| sensor  | i2c_ctrl |    | sda=uio0 scl=uio1                | scl_hz=100k                       |
+```
+
+**What the compiler does** (`jx/pwc/`):
+1. runs one generator per channel (UART family, SPI, I2C, USB, CAN, 10BASE-T, AXI4-Stream, NoC links, or your own);
+2. allocates state machines and pins and checks for conflicts;
+3. computes the fractional clock dividers and reports the achieved rate and error (here: 115207 baud, 0.006 %);
+4. assembles the programs;
+5. writes `image.json` (the ordered host register writes), a report, and the readable `.pws` programs.
+
+`tools/pwhost.py` loads the image and starts all state machines together. A new protocol family is a few lines of
+Julia (`examples/protocols/ws2812.jl`). The compiler has 90 golden-model tests, each against an independent peer
+model or its partner protocol.
 
 **A fast serial lane runs beside the barrel.** It is a SERDES at the full clock rate:
 - NRZ, NRZI and Manchester line coding;
 - bit stuffing, sync words, CRC;
 - both-edge sampling.
 
-### 2. It learns protocols
+### 3. It learns protocols
 
 **The learned protocol engine** ([LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md)) watches a real device (the
 teacher) answer a master on the bus. It learns:
@@ -59,12 +107,22 @@ teacher) answer a master on the bus. It learns:
 
 Then it answers in the teacher's place.
 
+**How the learning is split.** The engine learns in three on-chip modes:
+1. **timing:** the slot period from the bus edges;
+2. **sync:** the pattern that starts every frame (USB's KJKJKJKK);
+3. **train:** the teacher's drive in each slot is the target. A direct-mapped table (T0) keyed by the frame field and
+   position, and an exception table (T1), learn what to drive next.
+
+The host searches the few settings the chip cannot see (the bit-stuffing rule, the history length, which field
+keys the tables) by coordinate descent. Each candidate is a full on-chip training run, scored by the validation
+transactions it gets wrong; the search takes 42–264 candidates and 10–60 s per protocol. No protocol-specific logic is in the hardware: the same engine learned I2C, CAN and USB.
+
 **Results:**
 - In the study: 100/100 unseen transactions correct for I2C, CAN and USB low speed, over four random seeds.
 - Inside the chip, in the golden-model test: a USB low-speed function learned through the chip's own pins answers
   every unseen transaction with no bus contention. Without training it answers none.
 
-### 3. Confidential compute and finance on the wire
+### 4. Confidential compute and finance on the wire
 
 **Encrypted arithmetic** ([COPROCESSORS.md](docs/COPROCESSORS.md)). A linear homomorphic-encryption MAC works on
 LWE ciphertexts mod 2^32. It adds encrypted values and multiplies them by plain weights without the key:
@@ -79,7 +137,7 @@ This is additively homomorphic (linear) encryption: the chip does not multiply t
 - **Finalize:** fills in the outbound trailer and sequence number.
 - **Answer by itself:** replies to a TestRequest with a valid Heartbeat on the lane, with no host involvement.
 
-### 4. It tests and repairs itself
+### 5. It tests and repairs itself
 
 **Self-test and repair** ([DFT.md](docs/DFT.md)):
 - A March C- **memory BIST** maps bad SRAM blocks.
@@ -87,12 +145,53 @@ This is additively homomorphic (linear) encryption: the chip does not multiply t
   state machine. The expected signatures come from the golden model.
 - **Repair** maps a state machine to another SRAM quarter (QMAP) and fences a bad one (FENCE).
 
-In the tests:
+**Why it is built in.** Tiny Tapeout inserts no scan chains, so a manufactured ProtoWeave could not otherwise be
+tested beyond its functions. The chip runs every test itself and the host reads the results over SPI:
+
+| Engine | Finds | Repairs |
+|---|---|---|
+| Memory BIST (March C-, 10N, four data backgrounds) | stuck-at, transition, address-decoder and bit-coupling faults in the 1024 x 32 SRAM; a map of bad 32-word blocks, the failure count, the first failing word and its syndrome | QMAP moves a state machine's program to a good SRAM quarter; the host places programs, buffers and tables around bad blocks |
+| Logic BIST (MISR signature) | a fault in one state machine's registers, FIFOs or flags, against a per-state-machine golden signature while `programs/selftest.pws` runs | FENCE holds that state machine stopped so it never drives a pin; the other three keep working |
+
+**Procedure.** Stop the state machines, run the memory BIST with each background, remap or fence, run the logic BIST
+per state machine, then load the protocols for the state machines that are left
+([DFT.md](docs/DFT.md#test-and-repair-procedure-host)).
+
+**No cost on the critical path.** The memory BIST shares the HE engine's SRAM multiplexer input and issues its
+requests from registers; its read compare is pipelined one clock; the QMAP lookup is a register loaded one clock
+ahead and replaces an adder on the fetch path; the MISR reads registered state.
+
+In the tests (`jx/test_bist.jl`, with faults injected into the SRAM model and a state machine):
+- stuck-at bits are located to their word and block, with the right syndrome;
 - a dead SRAM quarter is found and mapped out, and the program then gives its exact golden signature from the new
   quarter;
 - a stuck-at bit in one state machine is located to that state machine.
 
-### 5. The area goes to work
+### 6. Low power: SRAM enable gating and clock gating
+
+**SRAM enable gating** ([POWER.md](docs/POWER.md)). The program SRAM's enable was tied high, so the macro made an
+access every clock. Now the core enables it only when the result will be used:
+- An instruction is fetched only for a state machine that will execute two clocks later: running, no delay
+  pending, divider ticking. A stopped state machine is never fetched.
+- The host, the lane, the coprocessors, the learned engine and the MBIST enable it when they access it.
+
+Measured in the golden model:
+- all state machines stopped: 0 % of clocks;
+- four protocols idle (`mixed.json`): 11.6 %;
+- a UART sending at 115200 baud: 0.4 %;
+- SPI at its maximum rate: 12 %.
+
+All 285 tests still pass when the model returns garbage from a disabled SRAM.
+
+**Clock gating everywhere it applies.** Synthesis puts an IHP integrated clock gate on every group of flip-flops
+that shares an enable, down to a single flip-flop (`SYNTH_CLOCKGATE_MIN_WIDTH = 1`). That covers 1894 of 4809
+flip-flops (the host port, lane, coprocessors, learned engine, BIST and pin registers) in 115 groups:
+- the enable multiplexers go away, so the cell area drops 4.4 %;
+- the estimated power at default activity drops 30 % (OpenSTA, pre-CTS).
+
+The state machines' ring rotates every clock, so it has no enable to gate.
+
+### 7. The area goes to work
 
 **From the protocol engine to the full chip.** On its own, the protocol engine filled 45% of the 8x4 tile's core in
 std cells (run J, signed off at 22 ns). The added blocks take the core to about 72% std-cell utilisation before
@@ -105,7 +204,7 @@ BIST.
 - the HE vectors and FIX buffers;
 - the MBIST.
 
-### 6. How the area and the timing were won
+### 8. How the area and the timing were won
 
 - **Reusing the datapath (the barrel).** Four state machines share one execute datapath and one SRAM read port, in
   turn. This is the largest saving in the design: one ALU, shifter and CRC unit instead of four.
@@ -135,13 +234,21 @@ BIST.
   - the QMAP quarter is loaded one clock ahead;
   - the signature MISR reads the ring stage after the commit;
   - the instruction register is duplicated (and partly triplicated) to split its fan-out.
-- **Timing closure in the physical flow** ([tools/timing/README.md](tools/timing/README.md)):
+- **JuliaXLS + physical: predicting timing from the RTL** ([tools/timing/README.md](tools/timing/README.md)). A
+  hardening run takes over an hour, so the flow predicts the post-route slack in minutes: LibreLane's own synthesis,
+  then OpenSTA at the slow corner with a fan-out wire-load model fitted to a routed run's SPEF. A Pareto of the
+  violating paths by start register shows the few registers worth fixing in the Julia source (the duplicated
+  instruction register and the registered SRAM requests came from this). `lsyn/` keeps the RTL versions with their
+  routed results as a synthesis benchmark.
+- **Timing closure in LibreLane:**
   - fan-out trees instead of buffer chains;
   - repair after global routing;
   - balanced clock-tree levels;
-  - heuristic antenna diodes.
+  - heuristic antenna diodes;
+  - placement that leaves room for hold repair: hold uncertainty 0.05 ns and small hold margins (so the resizer adds
+    only the delay cells it needs), no detailed-placement padding, and no IO pad cells in synthesis.
 
-### 7. Verified from proofs to gates
+### 9. Verified from proofs to gates
 
 - **Lean 4** proofs of program-level protocol properties on the ISA semantics ([FORMAL.md](docs/FORMAL.md)).
 - **SymbiYosys** unbounded proofs of RTL invariants.
@@ -150,7 +257,7 @@ BIST.
   - coprocessors 48, learned engine 8, BIST 17;
   - compiler 90.
 - **Trace replay.** Every golden-model trace is replayed on the generated Verilog, comparing every output on every
-  clock ([VERIFICATION.md](docs/VERIFICATION.md)).
+  clock ([VERIFICATION.md](docs/VERIFICATION.md)): 55 traces, 8.83 M clocks, 0 mismatches on the current RTL.
 
 ### Summary
 
@@ -162,6 +269,7 @@ BIST.
 | Fast serial lane | full-clock-rate SERDES: NRZ / NRZI / Manchester, bit stuffing, sync word, CRC, end-of-packet states, both-edge input sampling; frame buffers in stopped SMs' program memory. 10BASE-T Ethernet frames at a 40 MHz clock |
 | Coprocessors | linear-HE MAC (LWE mod 2^32: encrypted sums and weighted sums, n up to 511) and a FIX tag=value engine (parse and check, finalize, auto-reply on the lane); see [docs/COPROCESSORS.md](docs/COPROCESSORS.md) |
 | Learned protocols | learns timing, sync and response tables from a teacher device, then answers in its place; see [docs/LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md) |
+| Power | SRAM enabled only for used accesses; clock gates on 39 % of the flip-flops; see [docs/POWER.md](docs/POWER.md) |
 | Self-test and repair | March C- MBIST, logic-BIST signatures, quarter remap and fencing; see [docs/DFT.md](docs/DFT.md) |
 | Pins | 8 bidirectional (per-pin open drain), 7 outputs, 5 inputs, 8 virtual flag pins; host SPI on ui[7:5]/uo[7] |
 
@@ -182,6 +290,8 @@ BIST.
   the chip's pins in the core test).
 - [docs/DFT.md](docs/DFT.md): built-in self-test and repair: March C- memory BIST, logic-BIST signatures, SRAM
   quarter remap and state-machine fencing.
+- [docs/POWER.md](docs/POWER.md): power: SRAM enable gating (measured SRAM duty per workload) and synthesis clock
+  gating (sweep, area, power estimate).
 - [docs/FORMAL.md](docs/FORMAL.md): property checking from the ISA semantics (Lean proofs) through the Julia model
   to the RTL and the gate-level netlist.
 - [docs/VERIFICATION.md](docs/VERIFICATION.md): verification plan and results, plus tool and AI use.
@@ -198,6 +308,7 @@ BIST.
 | `examples/protocols/` | compiler specs (JSON and Markdown tables) and a user-defined protocol (`ws2812.jl`) |
 | `jx/pw_cop.jl`, `jx/test_cop.jl`, `jx/test_lpe_core.jl` | coprocessors (HE MAC, FIX engine), their tests, and the learned protocol engine's in-core test |
 | `jx/pw_bist.jl`, `jx/test_bist.jl`, `programs/selftest.pws` | built-in self-test and repair, its tests (fault injection in the SRAM model and in a state machine), the logic self-test program |
+| `jx/men_duty.jl` | SRAM enable duty per workload (power; docs/POWER.md) |
 | `tools/pwcop.py` | host side of the coprocessors: LWE client (keys, encrypt, decrypt), FIX build / check / templates |
 | `jx/learn/` | learned protocol engine (`lpe.jl` is in the core) and its study: `lpe.jl` (JuliaXLS), `lpe_sim.jl` (bus, teachers, host search), `test_lpe.jl`, `build_lpe.jl`, `rtl/lpe_core.v` |
 | `formal/` | Lean proofs, Julia-to-Lean conformance, SymbiYosys properties, RTL-vs-gate equivalence |

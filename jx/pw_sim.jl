@@ -31,6 +31,7 @@ function PWSim()
           Any[], 0, nothing, get(ENV, "PW_RECORD", "") == "" ? nothing : (push!(ALL_TRACES, Tuple{TopIn,TopOut}[]); ALL_TRACES[end]),
           0xff, 0x0000, 0x0000, Dict{Int,UInt32}(), Dict{Int,UInt32}(), nothing)
 end
+const MEN_X = Ref(get(ENV, "PW_MEN_X", "") == "1")
 const ALL_TRACES = Vector{Vector{Tuple{TopIn,TopOut}}}()
 const REC_MAX = Ref(parse(Int, get(ENV, "PW_RECORD_MAX", "1500000")))
 const DROPPED = Ref(0)
@@ -67,7 +68,9 @@ function cycle!(sim::PWSim)
             empty!(sim.rec); sizehint!(sim.rec, 0); sim.rec = nothing; DROPPED[] += 1
         end
     end
-    if o.mwe
+    if !o.men                                   # SRAM disabled: the macro holds its output (PW_MEN_X=1: garbage
+        MEN_X[] && (sim.dout = 0xa5a5a5a5 ⊻ UInt32(sim.cyc & 0xffffffff))   # instead, to show nothing reads it)
+    elseif o.mwe
         sim.mem[Int(o.maddr & 0x03ff) + 1] = o.mdin
     else
         w = Int(o.maddr & 0x03ff)

@@ -11,7 +11,11 @@ set clk_port [get_ports $::env(CLOCK_PORT)]
 create_clock $clk_port -name clk -period $::env(CLOCK_PERIOD)
 set period $::env(CLOCK_PERIOD)
 
-set_clock_uncertainty 0.25 [get_clocks clk]
+# Jitter and unmodelled skew matter for setup (launch and capture are different edges); a hold check compares the
+# same edge, and post-CTS STA propagates the real clock tree, so hold gets a small uncertainty. 0.25 ns on hold made
+# the resizer insert thousands of delay cells, which crowded detailed placement (DPL-0033 in CI).
+set_clock_uncertainty -setup 0.25 [get_clocks clk]
+set_clock_uncertainty -hold 0.05 [get_clocks clk]
 set_clock_transition 0.15 [get_clocks clk]
 set_timing_derate -early 0.95
 set_timing_derate -late 1.05

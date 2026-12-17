@@ -20,7 +20,7 @@ module tt_um_jxls_protoweave (
 );
 
   wire [31:0] m, mdin;
-  wire        mwe;
+  wire        mwe, men;
   wire [15:0] maddr;
 
   // Falling-edge sample of the inputs for the fast serial lane's receiver, which works in half-clock steps (two
@@ -35,13 +35,15 @@ module tt_um_jxls_protoweave (
       .clk(clk), .rst_n(rst_n),
       .ui(ui_in), .uio(uio_in), .m(m), .ein(ein),
       .uo(uo_out), .uio_out(uio_out), .uio_oe(uio_oe),
-      .mwe(mwe), .maddr(maddr), .mdin(mdin)
+      .mwe(mwe), .maddr(maddr), .mdin(mdin), .men(men)
   );
 
-  // Program memory: every clock either a synchronous read (the instruction of the SM that is next in the ring,
-  // or a host prefetch) or a host write (only into a stopped SM's quarter). Instance name used in src/config.json.
+  // Program memory: a synchronous read (the instruction of the SM that is next in the ring, or a host, lane,
+  // coprocessor, learned-engine or BIST read) or a write. A_MEN is off in clocks with no access the core uses: an
+  // SM's instruction is fetched only when its divider ticks, and never for a stopped SM (power). The macro holds
+  // its output while disabled. Instance name used in src/config.json.
   RM_IHPSG13_1P_1024x32_c2_bm_bist sram0 (
-      .A_CLK(clk), .A_MEN(1'b1), .A_WEN(mwe), .A_REN(~mwe), .A_ADDR(maddr[9:0]), .A_DIN(mdin), .A_DLY(1'b1),
+      .A_CLK(clk), .A_MEN(men), .A_WEN(mwe), .A_REN(~mwe), .A_ADDR(maddr[9:0]), .A_DIN(mdin), .A_DLY(1'b1),
       .A_DOUT(m), .A_BM(32'hFFFF_FFFF),
       .A_BIST_CLK(1'b0), .A_BIST_EN(1'b0), .A_BIST_MEN(1'b0), .A_BIST_WEN(1'b0), .A_BIST_REN(1'b0),
       .A_BIST_ADDR(10'd0), .A_BIST_DIN(32'd0), .A_BIST_BM(32'd0));

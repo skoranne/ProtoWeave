@@ -147,7 +147,7 @@ Globals:
 | 4 | TIME | free-running clock counter |
 | 5 | ID | `0x4A585057` "JXPW" |
 | 6 | SMEN | [3:0] enable mask (start SMs together), [11:8] divider phase reset |
-| 7 | VERSION | `0x00040500` |
+| 7 | VERSION | `0x00040600` |
 
 Fast lane:
 

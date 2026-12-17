@@ -13,10 +13,26 @@ println("clocked: $(round(t, digits=1)) s")
 #                                        machine (II = 1), so one stage: pipelining is in the Julia source instead
 #                                        (registered SRAM requests, look-ahead registers; docs/DFT.md)
 #   PW_XLS=plain reproduces JC.build_verilog (no resource sharing).
+#   PW_IR_REWRITE=1              JuliaXLS IRRewrite before opt_main: variable shifts of thermometer / one-hot values
+#                                become comparator logic, each rewrite proved by LEC (docs/OPERATOR_SHARING.md).
+#                                PW_IR_REWRITE_SRC=<path to ir_rewrite.jl> loads it into an older JuliaXLS.
 mode = get(ENV, "PW_XLS", "share")
+rewrite = get(ENV, "PW_IR_REWRITE", "0") == "1"    # off: no area gain on pw_core after synthesis (docs/OPERATOR_SHARING.md)
+if rewrite && !isdefined(JuliaXLS, :IRRewrite)
+    haskey(ENV, "PW_IR_REWRITE_SRC") || error("this JuliaXLS has no IRRewrite: set PW_IR_REWRITE_SRC or PW_IR_REWRITE=0")
+    Base.include(JuliaXLS, ENV["PW_IR_REWRITE_SRC"])
+end
 function build_xls(cd, out, share::Bool)
     od = abspath(out); mkpath(od)
-    write(joinpath(od, cd.name * ".ir"), JC.emit_xls(cd))
+    ir = JC.emit_xls(cd)
+    if rewrite
+        write(joinpath(od, cd.name * ".pre_rewrite.ir"), ir)
+        ir, inst = Base.invokelatest(JuliaXLS.IRRewrite.rewrite_shifts, ir)
+        open(io -> Base.invokelatest(JuliaXLS.IRRewrite.rewrite_report, io, inst), joinpath(od, "ir_rewrite.md"), "w")
+        println("IRRewrite: ", count(i -> i.status == :applied, inst), " shifts rewritten (proved), ",
+                count(i -> i.status != :applied, inst), " left alone")
+    end
+    write(joinpath(od, cd.name * ".ir"), ir)
     optm = JC._xls_tool("opt_main"); cg = JC._xls_tool("codegen_main")
     sh = share ? `--enable_resource_sharing --delay_model=asap7 --area_model=asap7` : ``
     ok1, l1 = JC._run(`$optm $(cd.name).ir $sh --output_path=$(cd.name).opt.ir`, od)

@@ -43,7 +43,7 @@ end
         train = LS.usb_stream(rng, 30); test = LS.usb_stream(rng, 12)
         sim = PWSim(); run!(sim, 8)
         drive_uio!(sim, 0, false); drive_uio!(sim, 1, true)
-        @test hread!(sim, 0x487)[1] == 0x00040500
+        @test hread!(sim, 0x487)[1] == 0x00040600
         lpe_w!(sim, 0x0b, [0 | (1 << 5) | (16 << 10)])                       # A = uio0, B = uio1, teacher = ui0
         # K = 6, pin B used, field on at destuffed 3, stuff after 7, tables in quarters 2 and 3, idle 12
         lpe_w!(sim, 0x01, [6 | 0x0080 | 0x0400 | (2 << 11), 7 | (3 << 8), 12])
