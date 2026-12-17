@@ -1,0 +1,161 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="720" viewBox="0 0 1100 720" font-family="Helvetica, Arial, sans-serif">
+  <title>ProtoWeave functional block diagram</title>
+  <defs>
+    <marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#333"/>
+    </marker>
+  </defs>
+  <style>
+    .blk { fill:#ffffff; stroke:#333; stroke-width:1.6; }
+    .core { fill:#eef3fa; stroke:#2b5d94; stroke-width:1.6; }
+    .mem { fill:#e8f2ea; stroke:#2e8540; stroke-width:1.8; }
+    .acc { fill:#fdf3e7; stroke:#c25e00; stroke-width:1.6; }
+    .dft { fill:#f3eefa; stroke:#7a3db8; stroke-width:1.6; }
+    .pwr { fill:#f6f6f6; stroke:#777; stroke-width:1.4; stroke-dasharray:5 3; }
+    .t { font-size:14px; font-weight:bold; fill:#111; }
+    .s { font-size:11.5px; fill:#333; }
+    .p { font-size:12px; fill:#111; }
+    .w { stroke:#333; stroke-width:1.5; fill:none; }
+    .wb { stroke:#2e8540; stroke-width:2.2; fill:none; }
+  </style>
+  <rect x="0" y="0" width="1100" height="720" fill="#ffffff"/>
+  <text x="550" y="30" text-anchor="middle" font-size="20" font-weight="bold" fill="#111">ProtoWeave functional block diagram</text>
+
+  <!-- host SPI pins -->
+  <text x="20" y="92" class="p">ui[7] CS_n</text>
+  <text x="20" y="110" class="p">ui[6] SCK</text>
+  <text x="20" y="128" class="p">ui[5] MOSI</text>
+  <text x="20" y="146" class="p">uo[7] MISO</text>
+  <line x1="100" y1="118" x2="138" y2="118" class="w" marker-start="url(#a)" marker-end="url(#a)"/>
+
+  <!-- host port -->
+  <rect x="140" y="62" width="190" height="110" rx="6" class="blk"/>
+  <text x="235" y="84" text-anchor="middle" class="t">Host SPI port</text>
+  <text x="235" y="104" text-anchor="middle" class="s">SPI mode 0 target, SCK ≤ clk/16</text>
+  <text x="235" y="120" text-anchor="middle" class="s">cmd 02/12/0B/1B, 16-bit addr</text>
+  <text x="235" y="136" text-anchor="middle" class="s">pending write / read / RX-pop slots</text>
+  <text x="235" y="152" text-anchor="middle" class="s">applied when its SM comes round</text>
+
+  <!-- global registers -->
+  <rect x="140" y="190" width="190" height="78" rx="6" class="blk"/>
+  <text x="235" y="211" text-anchor="middle" class="t">Global registers</text>
+  <text x="235" y="230" text-anchor="middle" class="s">PINOUT PINOE PINS ODMASK</text>
+  <text x="235" y="246" text-anchor="middle" class="s">TIME ID SMEN VERSION</text>
+  <line x1="235" y1="172" x2="235" y2="188" class="w" marker-end="url(#a)"/>
+
+  <!-- barrel -->
+  <rect x="370" y="50" width="380" height="250" rx="8" fill="#f8fafd" stroke="#2b5d94" stroke-width="1.2" stroke-dasharray="6 3"/>
+  <text x="560" y="70" text-anchor="middle" font-size="13" font-weight="bold" fill="#2b5d94">Barrel: 4 state machines, state ring (registers only)</text>
+  <rect x="385" y="84" width="80" height="62" rx="5" class="core"/>
+  <text x="425" y="108" text-anchor="middle" class="t">SM s</text><text x="425" y="126" text-anchor="middle" class="s">head</text>
+  <rect x="475" y="84" width="80" height="62" rx="5" class="core"/>
+  <text x="515" y="108" text-anchor="middle" class="t">SM s+1</text><text x="515" y="126" text-anchor="middle" class="s">ring</text>
+  <rect x="565" y="84" width="80" height="62" rx="5" class="core"/>
+  <text x="605" y="108" text-anchor="middle" class="t">SM s+2</text><text x="605" y="126" text-anchor="middle" class="s">fetch (pc)</text>
+  <rect x="655" y="84" width="80" height="62" rx="5" class="core"/>
+  <text x="695" y="108" text-anchor="middle" class="t">SM s+3</text><text x="695" y="126" text-anchor="middle" class="s">tail</text>
+  <line x1="473" y1="115" x2="467" y2="115" class="w" marker-end="url(#a)"/>
+  <line x1="563" y1="115" x2="557" y2="115" class="w" marker-end="url(#a)"/>
+  <line x1="653" y1="115" x2="647" y2="115" class="w" marker-end="url(#a)"/>
+  <text x="560" y="163" text-anchor="middle" class="s">per SM: 256 instr., X/Y/Z, ISR/OSR, TX/RX FIFOs, CRC-32, divider</text>
+
+  <rect x="385" y="176" width="270" height="70" rx="5" class="core"/>
+  <text x="520" y="198" text-anchor="middle" class="t">Shared execute datapath</text>
+  <text x="520" y="216" text-anchor="middle" class="s">decode, ALU (Z/C), CRC, shifters,</text>
+  <text x="520" y="232" text-anchor="middle" class="s">FIFO logic, pin logic</text>
+  <rect x="670" y="186" width="65" height="50" rx="5" class="core"/>
+  <text x="702" y="208" text-anchor="middle" class="t">ir</text>
+  <text x="702" y="224" text-anchor="middle" class="s">irb / irc</text>
+  <line x1="668" y1="211" x2="657" y2="211" class="w" marker-end="url(#a)"/>
+  <!-- head into datapath, commit to tail -->
+  <line x1="425" y1="146" x2="425" y2="174" class="w" marker-end="url(#a)"/>
+  <path d="M 640 246 L 640 262 L 742 262 L 742 115 L 737 115" class="w" marker-end="url(#a)"/>
+  <text x="690" y="278" text-anchor="middle" class="s">commit → tail</text>
+  <!-- host to barrel -->
+  <line x1="330" y1="118" x2="383" y2="118" class="w" marker-end="url(#a)"/>
+
+  <!-- arbiter + SRAM -->
+  <rect x="370" y="330" width="380" height="88" rx="6" class="mem"/>
+  <text x="560" y="352" text-anchor="middle" class="t">SRAM multiplexer (fixed priority, 7 clients)</text>
+  <text x="560" y="372" text-anchor="middle" class="s">1 host program access  ·  2 fast lane  ·  3 learned engine</text>
+  <text x="560" y="388" text-anchor="middle" class="s">4 FIX engine  ·  5 HE MAC / MBIST (shared leg)  ·  6 instruction fetch</text>
+  <text x="560" y="404" text-anchor="middle" class="s">non-fetch clients use the fetch slot of a stopped SM's quarter</text>
+  <rect x="370" y="438" width="380" height="84" rx="6" class="mem"/>
+  <text x="560" y="462" text-anchor="middle" class="t">Program / data SRAM, 1024 x 32 (4 KB)</text>
+  <text x="560" y="480" text-anchor="middle" class="s">RM_IHPSG13_1P_1024x32, one port, synchronous read</text>
+  <text x="560" y="496" text-anchor="middle" class="s">4 quarters x 256 words; address = quarter &lt;&lt; 8 | index</text>
+  <text x="560" y="512" text-anchor="middle" class="s">QMAP maps SM k to a physical quarter</text>
+  <line x1="560" y1="418" x2="560" y2="436" class="wb" marker-end="url(#a)"/>
+  <path d="M 720 438 L 720 426 L 770 426 L 770 211 L 737 211" class="wb" marker-end="url(#a)"/>
+  <text x="776" y="300" class="s" fill="#2e8540">instr.</text>
+  <path d="M 330 150 L 345 150 L 345 360 L 368 360" class="w" marker-end="url(#a)"/>
+  <text x="341" y="300" text-anchor="end" class="s">IMEM</text>
+
+  <!-- pin merge -->
+  <rect x="820" y="62" width="190" height="236" rx="6" class="blk"/>
+  <text x="915" y="84" text-anchor="middle" class="t">Pin merge / pad logic</text>
+  <text x="915" y="106" text-anchor="middle" class="s">32-pin space (24 pads + 8 virtual)</text>
+  <text x="915" y="124" text-anchor="middle" class="s">SM pin and direction writes</text>
+  <text x="915" y="140" text-anchor="middle" class="s">(higher-numbered SM wins)</text>
+  <text x="915" y="158" text-anchor="middle" class="s">lane / learned-engine drive</text>
+  <text x="915" y="176" text-anchor="middle" class="s">open drain per uio pin (ODMASK)</text>
+  <text x="915" y="194" text-anchor="middle" class="s">2-flop input synchronisers</text>
+  <text x="915" y="212" text-anchor="middle" class="s">falling-edge input sample (lane)</text>
+  <text x="915" y="230" text-anchor="middle" class="s">registered outputs</text>
+  <line x1="656" y1="226" x2="818" y2="226" class="w" marker-end="url(#a)" marker-start="url(#a)"/>
+  <!-- pins -->
+  <line x1="1010" y1="120" x2="1040" y2="120" class="w" marker-start="url(#a)" marker-end="url(#a)"/>
+  <text x="1044" y="116" class="p">uio[7:0]</text><text x="1044" y="131" class="s">P0-P7</text>
+  <line x1="1010" y1="170" x2="1040" y2="170" class="w" marker-end="url(#a)"/>
+  <text x="1044" y="166" class="p">uo[6:0]</text><text x="1044" y="181" class="s">P8-P14</text>
+  <line x1="1040" y1="220" x2="1012" y2="220" class="w" marker-end="url(#a)"/>
+  <text x="1044" y="216" class="p">ui[4:0]</text><text x="1044" y="231" class="s">P16-P20</text>
+
+  <!-- fast lane -->
+  <rect x="820" y="330" width="190" height="104" rx="6" class="acc"/>
+  <text x="915" y="352" text-anchor="middle" class="t">Fast serial lane</text>
+  <text x="915" y="372" text-anchor="middle" class="s">full clock rate SERDES</text>
+  <text x="915" y="388" text-anchor="middle" class="s">NRZ / NRZI / Manchester</text>
+  <text x="915" y="404" text-anchor="middle" class="s">stuffing, sync word, CRC, EOP</text>
+  <text x="915" y="420" text-anchor="middle" class="s">regs 0x488-0x492</text>
+  <line x1="915" y1="328" x2="915" y2="300" class="w" marker-end="url(#a)" marker-start="url(#a)"/>
+  <line x1="818" y1="380" x2="752" y2="380" class="wb" marker-end="url(#a)" marker-start="url(#a)"/>
+
+  <!-- learned engine -->
+  <rect x="820" y="450" width="190" height="88" rx="6" class="acc"/>
+  <text x="915" y="472" text-anchor="middle" class="t">Learned protocol engine</text>
+  <text x="915" y="492" text-anchor="middle" class="s">timing / sync / train / run</text>
+  <text x="915" y="508" text-anchor="middle" class="s">T0 + T1 tables in 2 SRAM quarters</text>
+  <text x="915" y="524" text-anchor="middle" class="s">regs 0x4A0-0x4AB</text>
+  <path d="M 1018 494 L 1030 494 L 1030 270 L 1012 270" class="w" marker-end="url(#a)" marker-start="url(#a)"/>
+  <line x1="818" y1="470" x2="752" y2="470" class="wb" marker-end="url(#a)" marker-start="url(#a)"/>
+
+  <!-- coprocessors -->
+  <rect x="140" y="390" width="190" height="96" rx="6" class="acc"/>
+  <text x="235" y="412" text-anchor="middle" class="t">Coprocessors</text>
+  <text x="235" y="432" text-anchor="middle" class="s">linear HE MAC (mod 2^32)</text>
+  <text x="235" y="448" text-anchor="middle" class="s">FIX engine: parse, finalize,</text>
+  <text x="235" y="464" text-anchor="middle" class="s">auto-reply on the lane</text>
+  <text x="235" y="480" text-anchor="middle" class="s">regs 0x493-0x49F</text>
+  <line x1="332" y1="430" x2="368" y2="400" class="wb" marker-end="url(#a)" marker-start="url(#a)"/>
+
+  <!-- BIST -->
+  <rect x="140" y="504" width="190" height="104" rx="6" class="dft"/>
+  <text x="235" y="526" text-anchor="middle" class="t">Self-test and repair</text>
+  <text x="235" y="546" text-anchor="middle" class="s">MBIST (March C-)</text>
+  <text x="235" y="562" text-anchor="middle" class="s">LBIST: 32-bit MISR per SM</text>
+  <text x="235" y="578" text-anchor="middle" class="s">QMAP quarter remap, FENCE</text>
+  <text x="235" y="594" text-anchor="middle" class="s">regs 0x4B0-0x4B9</text>
+  <path d="M 332 540 L 350 540 L 350 410 L 368 410" class="wb" marker-end="url(#a)"/>
+
+  <!-- clocking and power -->
+  <rect x="370" y="548" width="640" height="88" rx="6" class="pwr"/>
+  <text x="690" y="570" text-anchor="middle" class="t">Clock and power</text>
+  <text x="690" y="590" text-anchor="middle" class="s">clk → integrated clock gates on every register group with an enable (115 gates, 1894 of 4809 flip-flops)</text>
+  <text x="690" y="606" text-anchor="middle" class="s">SRAM A_MEN driven by the core: enabled only for accesses that are used (0 % with all SMs stopped)</text>
+  <text x="690" y="622" text-anchor="middle" class="s">state ring, input synchronisers, falling-edge samples and pad output registers are not gated</text>
+  <text x="20" y="592" class="p">clk</text><text x="20" y="610" class="p">rst_n</text><text x="20" y="628" class="p">ena</text>
+  <line x1="60" y1="588" x2="138" y2="588" class="w"/>
+  <path d="M 100 588 L 100 660 L 690 660 L 690 638" class="w" marker-end="url(#a)"/>
+  <text x="20" y="690" class="s">Data flow: black = control / register paths, green = SRAM ports. Register addresses are 32-bit word addresses on the host SPI port.</text>
+</svg>

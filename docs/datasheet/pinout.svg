@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1060" height="900" viewBox="0 0 1060 900" font-family="Helvetica, Arial, sans-serif">
+<title>ProtoWeave pin configuration (top view)</title>
+<rect x="0" y="0" width="1060" height="900" fill="#ffffff"/>
+<text x="530.0" y="32" text-anchor="middle" font-size="20" font-weight="bold" fill="#111">ProtoWeave (tt_um_jxls_protoweave) pin configuration</text>
+<text x="530.0" y="54" text-anchor="middle" font-size="13" fill="#444">Top view, grouped by Tiny Tapeout user-project signal. P<tspan font-style="italic">n</tspan> = index in the ProtoWeave 32-pin space; QFN n = QFN-64 package pin.</text>
+<rect x="370" y="290" width="320" height="320" rx="10" fill="#f4f5f7" stroke="#222" stroke-width="2.5"/>
+<circle cx="392" cy="312" r="8" fill="#222"/>
+<text x="406" y="317" font-size="12" fill="#222">orientation marker</text>
+<text x="530.0" y="410.0" text-anchor="middle" font-size="26" font-weight="bold" fill="#111">ProtoWeave</text>
+<text x="530.0" y="436.0" text-anchor="middle" font-size="13" fill="#333">tt_um_jxls_protoweave</text>
+<text x="530.0" y="462.0" text-anchor="middle" font-size="13" fill="#333">IHP SG13CMOS5L, 8x4 tiles</text>
+<text x="530.0" y="484.0" text-anchor="middle" font-size="13" fill="#333">1724.16 x 710.64 µm die</text>
+<text x="530.0" y="520.0" text-anchor="middle" font-size="15" font-weight="bold" fill="#555">TOP VIEW</text>
+<line x1="336" y1="320" x2="370" y2="320" stroke="#1f6fb2" stroke-width="3"/>
+<polygon points="364,320 354,315 354,325" fill="#1f6fb2"/>
+<text x="328" y="325" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[0]</tspan>  <tspan fill="#1f6fb2">IN16</tspan>  <tspan fill="#666">P16</tspan>  <tspan font-weight="bold" fill="#000">QFN 41</tspan></text>
+<line x1="336" y1="357" x2="370" y2="357" stroke="#1f6fb2" stroke-width="3"/>
+<polygon points="364,357 354,352 354,362" fill="#1f6fb2"/>
+<text x="328" y="362" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[1]</tspan>  <tspan fill="#1f6fb2">IN17</tspan>  <tspan fill="#666">P17</tspan>  <tspan font-weight="bold" fill="#000">QFN 42</tspan></text>
+<line x1="336" y1="394" x2="370" y2="394" stroke="#1f6fb2" stroke-width="3"/>
+<polygon points="364,394 354,389 354,399" fill="#1f6fb2"/>
+<text x="328" y="399" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[2]</tspan>  <tspan fill="#1f6fb2">IN18</tspan>  <tspan fill="#666">P18</tspan>  <tspan font-weight="bold" fill="#000">QFN 43</tspan></text>
+<line x1="336" y1="431" x2="370" y2="431" stroke="#1f6fb2" stroke-width="3"/>
+<polygon points="364,431 354,426 354,436" fill="#1f6fb2"/>
+<text x="328" y="436" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[3]</tspan>  <tspan fill="#1f6fb2">IN19</tspan>  <tspan fill="#666">P19</tspan>  <tspan font-weight="bold" fill="#000">QFN 44</tspan></text>
+<line x1="336" y1="468" x2="370" y2="468" stroke="#1f6fb2" stroke-width="3"/>
+<polygon points="364,468 354,463 354,473" fill="#1f6fb2"/>
+<text x="328" y="473" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[4]</tspan>  <tspan fill="#1f6fb2">IN20</tspan>  <tspan fill="#666">P20</tspan>  <tspan font-weight="bold" fill="#000">QFN 45</tspan></text>
+<line x1="336" y1="505" x2="370" y2="505" stroke="#7a3db8" stroke-width="3"/>
+<polygon points="364,505 354,500 354,510" fill="#7a3db8"/>
+<text x="328" y="510" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[5]</tspan>  <tspan fill="#7a3db8">HOST_MOSI</tspan>  <tspan fill="#666">P21</tspan>  <tspan font-weight="bold" fill="#000">QFN 46</tspan></text>
+<line x1="336" y1="542" x2="370" y2="542" stroke="#7a3db8" stroke-width="3"/>
+<polygon points="364,542 354,537 354,547" fill="#7a3db8"/>
+<text x="328" y="547" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[6]</tspan>  <tspan fill="#7a3db8">HOST_SCK</tspan>  <tspan fill="#666">P22</tspan>  <tspan font-weight="bold" fill="#000">QFN 47</tspan></text>
+<line x1="336" y1="579" x2="370" y2="579" stroke="#7a3db8" stroke-width="3"/>
+<polygon points="364,579 354,574 354,584" fill="#7a3db8"/>
+<text x="328" y="584" text-anchor="end" font-size="14" fill="#111"><tspan font-weight="bold">ui_in[7]</tspan>  <tspan fill="#7a3db8">HOST_CS_N</tspan>  <tspan fill="#666">P23</tspan>  <tspan font-weight="bold" fill="#000">QFN 48</tspan></text>
+<line x1="690" y1="320" x2="724" y2="320" stroke="#c25e00" stroke-width="3"/>
+<polygon points="724,320 714,315 714,325" fill="#c25e00"/>
+<text x="732" y="325" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[0]</tspan>  <tspan fill="#c25e00">OUT8</tspan>  <tspan fill="#666">P8</tspan>  <tspan font-weight="bold" fill="#000">QFN 9</tspan></text>
+<line x1="690" y1="357" x2="724" y2="357" stroke="#c25e00" stroke-width="3"/>
+<polygon points="724,357 714,352 714,362" fill="#c25e00"/>
+<text x="732" y="362" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[1]</tspan>  <tspan fill="#c25e00">OUT9</tspan>  <tspan fill="#666">P9</tspan>  <tspan font-weight="bold" fill="#000">QFN 10</tspan></text>
+<line x1="690" y1="394" x2="724" y2="394" stroke="#c25e00" stroke-width="3"/>
+<polygon points="724,394 714,389 714,399" fill="#c25e00"/>
+<text x="732" y="399" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[2]</tspan>  <tspan fill="#c25e00">OUT10</tspan>  <tspan fill="#666">P10</tspan>  <tspan font-weight="bold" fill="#000">QFN 11</tspan></text>
+<line x1="690" y1="431" x2="724" y2="431" stroke="#c25e00" stroke-width="3"/>
+<polygon points="724,431 714,426 714,436" fill="#c25e00"/>
+<text x="732" y="436" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[3]</tspan>  <tspan fill="#c25e00">OUT11</tspan>  <tspan fill="#666">P11</tspan>  <tspan font-weight="bold" fill="#000">QFN 12</tspan></text>
+<line x1="690" y1="468" x2="724" y2="468" stroke="#c25e00" stroke-width="3"/>
+<polygon points="724,468 714,463 714,473" fill="#c25e00"/>
+<text x="732" y="473" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[4]</tspan>  <tspan fill="#c25e00">OUT12</tspan>  <tspan fill="#666">P12</tspan>  <tspan font-weight="bold" fill="#000">QFN 13</tspan></text>
+<line x1="690" y1="505" x2="724" y2="505" stroke="#c25e00" stroke-width="3"/>
+<polygon points="724,505 714,500 714,510" fill="#c25e00"/>
+<text x="732" y="510" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[5]</tspan>  <tspan fill="#c25e00">OUT13</tspan>  <tspan fill="#666">P13</tspan>  <tspan font-weight="bold" fill="#000">QFN 14</tspan></text>
+<line x1="690" y1="542" x2="724" y2="542" stroke="#c25e00" stroke-width="3"/>
+<polygon points="724,542 714,537 714,547" fill="#c25e00"/>
+<text x="732" y="547" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[6]</tspan>  <tspan fill="#c25e00">OUT14</tspan>  <tspan fill="#666">P14</tspan>  <tspan font-weight="bold" fill="#000">QFN 15</tspan></text>
+<line x1="690" y1="579" x2="724" y2="579" stroke="#7a3db8" stroke-width="3"/>
+<polygon points="724,579 714,574 714,584" fill="#7a3db8"/>
+<text x="732" y="584" font-size="14" fill="#111"><tspan font-weight="bold">uo_out[7]</tspan>  <tspan fill="#7a3db8">HOST_MISO</tspan>  <tspan fill="#666">P15</tspan>  <tspan font-weight="bold" fill="#000">QFN 16</tspan></text>
+<line x1="400" y1="256" x2="400" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="400,256 395,266 405,266" fill="#2e8540"/>
+<polygon points="400,288 395,278 405,278" fill="#2e8540"/>
+<text transform="translate(405,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[0]</tspan>  <tspan fill="#2e8540">IO0</tspan>  <tspan fill="#666">P0</tspan>  <tspan font-weight="bold" fill="#000">QFN 33</tspan></text>
+<line x1="437" y1="256" x2="437" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="437,256 432,266 442,266" fill="#2e8540"/>
+<polygon points="437,288 432,278 442,278" fill="#2e8540"/>
+<text transform="translate(442,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[1]</tspan>  <tspan fill="#2e8540">IO1</tspan>  <tspan fill="#666">P1</tspan>  <tspan font-weight="bold" fill="#000">QFN 34</tspan></text>
+<line x1="474" y1="256" x2="474" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="474,256 469,266 479,266" fill="#2e8540"/>
+<polygon points="474,288 469,278 479,278" fill="#2e8540"/>
+<text transform="translate(479,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[2]</tspan>  <tspan fill="#2e8540">IO2</tspan>  <tspan fill="#666">P2</tspan>  <tspan font-weight="bold" fill="#000">QFN 35</tspan></text>
+<line x1="511" y1="256" x2="511" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="511,256 506,266 516,266" fill="#2e8540"/>
+<polygon points="511,288 506,278 516,278" fill="#2e8540"/>
+<text transform="translate(516,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[3]</tspan>  <tspan fill="#2e8540">IO3</tspan>  <tspan fill="#666">P3</tspan>  <tspan font-weight="bold" fill="#000">QFN 36</tspan></text>
+<line x1="548" y1="256" x2="548" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="548,256 543,266 553,266" fill="#2e8540"/>
+<polygon points="548,288 543,278 553,278" fill="#2e8540"/>
+<text transform="translate(553,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[4]</tspan>  <tspan fill="#2e8540">IO4</tspan>  <tspan fill="#666">P4</tspan>  <tspan font-weight="bold" fill="#000">QFN 37</tspan></text>
+<line x1="585" y1="256" x2="585" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="585,256 580,266 590,266" fill="#2e8540"/>
+<polygon points="585,288 580,278 590,278" fill="#2e8540"/>
+<text transform="translate(590,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[5]</tspan>  <tspan fill="#2e8540">IO5</tspan>  <tspan fill="#666">P5</tspan>  <tspan font-weight="bold" fill="#000">QFN 38</tspan></text>
+<line x1="622" y1="256" x2="622" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="622,256 617,266 627,266" fill="#2e8540"/>
+<polygon points="622,288 617,278 627,278" fill="#2e8540"/>
+<text transform="translate(627,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[6]</tspan>  <tspan fill="#2e8540">IO6</tspan>  <tspan fill="#666">P6</tspan>  <tspan font-weight="bold" fill="#000">QFN 39</tspan></text>
+<line x1="659" y1="256" x2="659" y2="290" stroke="#2e8540" stroke-width="3"/>
+<polygon points="659,256 654,266 664,266" fill="#2e8540"/>
+<polygon points="659,288 654,278 664,278" fill="#2e8540"/>
+<text transform="translate(664,248) rotate(-90)" font-size="14" fill="#111"><tspan font-weight="bold">uio[7]</tspan>  <tspan fill="#2e8540">IO7</tspan>  <tspan fill="#666">P7</tspan>  <tspan font-weight="bold" fill="#000">QFN 40</tspan></text>
+<line x1="450" y1="610" x2="450" y2="644" stroke="#555555" stroke-width="3"/>
+<polygon points="450,614 445,624 455,624" fill="#555555"/>
+<text transform="translate(455,652) rotate(90)" font-size="14" fill="#111"><tspan font-weight="bold">clk</tspan>  <tspan font-weight="bold" fill="#000">QFN 50</tspan></text>
+<line x1="530" y1="610" x2="530" y2="644" stroke="#555555" stroke-width="3"/>
+<polygon points="530,614 525,624 535,624" fill="#555555"/>
+<text transform="translate(535,652) rotate(90)" font-size="14" fill="#111"><tspan font-weight="bold">rst_n</tspan>  <tspan font-weight="bold" fill="#000">QFN 49</tspan></text>
+<line x1="610" y1="610" x2="610" y2="644" stroke="#555555" stroke-width="3"/>
+<polygon points="610,614 605,624 615,624" fill="#555555"/>
+<text transform="translate(615,652) rotate(90)" font-size="14" fill="#111"><tspan font-weight="bold">ena</tspan>  <tspan font-weight="bold" fill="#000">QFN 1*</tspan></text>
+<rect x="40" y="770" width="980" height="96" rx="6" fill="#fafafa" stroke="#bbb"/>
+<line x1="60" y1="792" x2="94" y2="792" stroke="#1f6fb2" stroke-width="4"/>
+<text x="104" y="797" font-size="13" fill="#222">Protocol input (2-flop synchronised; also sampled on falling clk edge)</text>
+<line x1="510" y1="792" x2="544" y2="792" stroke="#c25e00" stroke-width="4"/>
+<text x="554" y="797" font-size="13" fill="#222">Protocol output (registered)</text>
+<line x1="60" y1="818" x2="94" y2="818" stroke="#2e8540" stroke-width="4"/>
+<text x="104" y="823" font-size="13" fill="#222">Bidirectional, per-pin open drain (ODMASK)</text>
+<line x1="510" y1="818" x2="544" y2="818" stroke="#7a3db8" stroke-width="4"/>
+<text x="554" y="823" font-size="13" fill="#222">Host SPI port (mode 0)</text>
+<line x1="60" y1="844" x2="94" y2="844" stroke="#555555" stroke-width="4"/>
+<text x="104" y="849" font-size="13" fill="#222">clk, rst_n (active low, synchronous), ena (* driven by ctrl_ena, QFN 1, via the TT mux)</text>
+<text x="530.0" y="886" text-anchor="middle" font-size="12" fill="#555">Arrow into the body = input to ProtoWeave; arrow out = output; both = bidirectional. QFN-64 pins are reached through the TT multiplexer while ProtoWeave is the selected project.</text>
+</svg>

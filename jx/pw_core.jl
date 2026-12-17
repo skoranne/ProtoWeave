@@ -691,6 +691,9 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
     se0 = bit(ps, 29) && !rraw && !bit(pins, rpin2)
     e1 = re != l.rprev; e2 = r != re
     ridle = (e1 || e2) ? 0x0000 : sat16(l.ridle)
+    # timing: `ridle >= tmo` with the compare taken from registers (0 >= tmo only when tmo == 0), so the 16-bit
+    # compare runs beside the RX pin mux and edge detect instead of after them
+    idle_hit = (e1 || e2) ? (tmo == 0x0000) : (sat16(l.ridle) >= tmo)
     # counters in half-clock steps: the early sample, then the late one. A bit is decided in at most one half.
     perh = (UInt16(per) + 0x0001) << 1
     bitv = false; b = false; rlev = l.rlev
@@ -770,7 +773,7 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
             end
         end
     end
-    if rarm && ract && (ridle >= tmo || se0)             # end of frame
+    if rarm && ract && (idle_hit || se0)                 # end of frame
         ract = false; rarm = false; rdone = true; rcrcok = rcrc == l.crcchk; rfin = rwn != 0x00
         rw = rw >> ((0x20 - rwn) & 0x1f)                 # right-align the partial word for its buffer write
     end

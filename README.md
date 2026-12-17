@@ -2,6 +2,10 @@
 
 # ProtoWeave: a reprogrammable protocol engine (Tiny Tapeout IHP, SG13CMOS5L)
 
+**Datasheet:** [docs/DATASHEET.md](docs/DATASHEET.md)
+
+![ProtoWeave layout: IHP SG13CMOS5L, 8x4 Tiny Tapeout tiles, 1724 x 711 um; the 4 KB SRAM macro is at the lower left](docs/datasheet/chip.png)
+
 ProtoWeave is an entry for the Jane Street protocol emulator ASIC competition. It does three jobs:
 - it runs protocols written as programs;
 - it learns protocols it has never been programmed for;

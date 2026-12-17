@@ -193,7 +193,7 @@ function lpe_step(s::Lpe, i::LpeIn)
     pa = s.pa; pb = s.pb; pacc = s.pacc; pn = s.pn
     if newmode && mode == 0x01                           # the first edge after this only starts the count
         pa = 0xffff; pb = 0xffff; ta = 0xffff; tb = 0xffff; per = 0x0000; pacc = 0x0000; pn = 0x00
-    elseif mode == 0x01
+    elseif !newmode && s.mode == 0x01                     # = `mode == 0x01` here (no new mode); from registers
         da = s.ta + 0x0001; db = s.tb + 0x0001             # clocks since the previous edge
         pa = (ea && da >= 0x0004 && da < pa) ? da : pa
         pb = (eb && db >= 0x0004 && db < pb) ? db : pb
@@ -201,9 +201,12 @@ function lpe_step(s::Lpe, i::LpeIn)
         # sum 16 intervals of about one slot (shortest .. 1.5 x shortest): the sum is the period in 1/16 clock
         ue = clkb ? eb : (ea || eb)
         d = clkb ? db : (ea ? da : db)
+        # timing: both sums from registers, the late edge selects (`d` depends on the pin muxes behind ea / eb)
+        sa = pacc + da; sb = pacc + db
+        sum = clkb ? sb : (ea ? sa : sb)
         if ue && mn != 0xffff && d >= mn && d < mn + (mn >> 1) && d < 0x0fff
-            per = pn == 0x0f ? pacc + d : per
-            pacc = pn == 0x0f ? 0x0000 : pacc + d
+            per = pn == 0x0f ? sum : per
+            pacc = pn == 0x0f ? 0x0000 : sum
             pn = (pn + 0x01) & 0x0f
         end
     end

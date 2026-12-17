@@ -1,0 +1,70 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="660" viewBox="0 0 900 660" font-family="Helvetica, Arial, sans-serif">
+<title>ProtoWeave host memory map</title>
+<rect x="0" y="0" width="900" height="660" fill="#ffffff"/>
+<text x="450.0" y="30" text-anchor="middle" font-size="20" font-weight="bold" fill="#111">ProtoWeave host address map (32-bit word addresses, not to scale)</text>
+<rect x="220" y="56" width="260" height="44" fill="#e8f2ea" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="83.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">IMEM quarter 0</text>
+<text x="494" y="83.0" font-size="12" fill="#333">256 words, SM0 at reset (QMAP identity)</text>
+<rect x="220" y="100" width="260" height="44" fill="#e8f2ea" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="127.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">IMEM quarter 1</text>
+<text x="494" y="127.0" font-size="12" fill="#333">256 words, SM1 at reset</text>
+<rect x="220" y="144" width="260" height="44" fill="#e8f2ea" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="171.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">IMEM quarter 2</text>
+<text x="494" y="171.0" font-size="12" fill="#333">256 words, SM2 at reset</text>
+<rect x="220" y="188" width="260" height="44" fill="#e8f2ea" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="215.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">IMEM quarter 3</text>
+<text x="494" y="215.0" font-size="12" fill="#333">256 words, SM3 at reset</text>
+<rect x="220" y="232" width="260" height="28" fill="#eef3fa" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="251.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">SM0 registers</text>
+<text x="494" y="251.0" font-size="12" fill="#333">CTRL ... ISR/OSR (16 registers)</text>
+<rect x="220" y="260" width="260" height="28" fill="#eef3fa" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="279.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">SM1 registers</text>
+<rect x="220" y="288" width="260" height="28" fill="#eef3fa" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="307.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">SM2 registers</text>
+<rect x="220" y="316" width="260" height="28" fill="#eef3fa" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="335.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">SM3 registers</text>
+<rect x="220" y="344" width="260" height="24" fill="#f2f2f2" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="361.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Reserved</text>
+<rect x="220" y="368" width="260" height="28" fill="#ffffff" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="387.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Global registers</text>
+<text x="494" y="387.0" font-size="12" fill="#333">PINOUT, PINOE, PINS, ODMASK, TIME, ID, SMEN, VERSION</text>
+<rect x="220" y="396" width="260" height="28" fill="#fdf3e7" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="415.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Fast serial lane</text>
+<text x="494" y="415.0" font-size="12" fill="#333">LMODE ... LCRCCHK</text>
+<rect x="220" y="424" width="260" height="28" fill="#fdf3e7" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="443.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">HE MAC</text>
+<text x="494" y="443.0" font-size="12" fill="#333">HEA, HEW, HEC</text>
+<rect x="220" y="452" width="260" height="28" fill="#fdf3e7" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="471.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">FIX engine</text>
+<text x="494" y="471.0" font-size="12" fill="#333">FBUF ... FTAGN</text>
+<rect x="220" y="480" width="260" height="28" fill="#fdf3e7" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="499.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Learned protocol engine</text>
+<text x="494" y="499.0" font-size="12" fill="#333">MODE ... PINS (16-bit registers)</text>
+<rect x="220" y="508" width="260" height="20" fill="#f2f2f2" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="523.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Reserved</text>
+<rect x="220" y="528" width="260" height="28" fill="#f3eefa" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="547.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Self-test and repair</text>
+<text x="494" y="547.0" font-size="12" fill="#333">BCTL ... BMMASK</text>
+<rect x="220" y="556" width="260" height="28" fill="#f2f2f2" stroke="#333" stroke-width="1.2"/>
+<text x="350.0" y="575.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Reserved</text>
+<text x="494" y="575.0" font-size="12" fill="#333">do not access</text>
+<text x="40" y="614" font-size="12" fill="#333">IMEM words are writable and readable only while the state machine fetching from that quarter is stopped.</text>
+<text x="40" y="632" font-size="12" fill="#333">Stopped quarters also serve as lane frame buffers, learned-engine tables and coprocessor buffers.</text>
+<text x="210" y="82.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0000 – 0x00FF</text>
+<text x="210" y="126.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0100 – 0x01FF</text>
+<text x="210" y="170.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0200 – 0x02FF</text>
+<text x="210" y="214.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0300 – 0x03FF</text>
+<text x="210" y="250.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0400 – 0x040F</text>
+<text x="210" y="278.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0410 – 0x041F</text>
+<text x="210" y="306.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0420 – 0x042F</text>
+<text x="210" y="334.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0430 – 0x043F</text>
+<text x="210" y="360.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0440 – 0x047F</text>
+<text x="210" y="386.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0480 – 0x0487</text>
+<text x="210" y="414.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0488 – 0x0492</text>
+<text x="210" y="442.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0493 – 0x0495</text>
+<text x="210" y="470.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x0496 – 0x049F</text>
+<text x="210" y="498.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x04A0 – 0x04AB</text>
+<text x="210" y="522.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x04AC – 0x04AF</text>
+<text x="210" y="546.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x04B0 – 0x04B9</text>
+<text x="210" y="574.0" text-anchor="end" font-size="12" fill="#333" font-family="Menlo, Consolas, monospace">0x04BA – 0xFFFF</text>
+</svg>
