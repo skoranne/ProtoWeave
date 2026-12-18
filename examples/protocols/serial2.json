@@ -1,0 +1,6 @@
+{ "clock_hz": 50000000,
+  "channels": [
+    {"name": "bus", "protocol": "lin", "pins": {"bus": "uio0"}, "baud": 19200, "respond_id": 33, "trigger": "v7"},
+    {"name": "dmx", "protocol": "dmx_tx", "pins": {"tx": "uo1"}, "break_us": 176, "mab_us": 12},
+    {"name": "sensors", "protocol": "onewire", "pins": {"bus": "uio3"}}
+  ] }

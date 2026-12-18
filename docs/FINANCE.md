@@ -10,7 +10,7 @@ are software only: state-machine programs on the frozen silicon, compiled from a
 
 Code: `jx/pwc/protocols_finance.jl`. Example spec: `examples/protocols/finance.md` (and `.json`). Host tool:
 `tools/pwfin.py`. Tests: `jx/test_finance.jl`, with independent peers in `jx/peers_finance.jl`. How they were
-built, step by step: [guide_finance.md](guide_finance.md).
+built, step by step: [user guide, Part III](USER_GUIDE.md#part-iii-with-the-protocol-compiler-itchmoldudp64-and-ouchsoupbintcp).
 
 The state machines cannot read SRAM, so all the processing happens in the SM program while the bytes arrive. Each
 byte goes into the ISR from the pins and is handled with the 16-bit ALU and X, Y, Z. Only the result goes to the

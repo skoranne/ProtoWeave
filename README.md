@@ -34,7 +34,8 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 
 > **1. Protocols are software.** Four PIO-style state machines share one execute datapath as a barrel, and a
 > full-rate SERDES lane runs beside them. Load a new protocol over SPI at run time: UART, SPI, I2C, CAN, a USB 1.1
-> low-speed device, 10BASE-T auto-negotiation and Ethernet frames, AXI4-Stream, NoC links, WS2812. No new silicon.
+> low-speed device, 10BASE-T auto-negotiation and Ethernet frames, LIN, DMX512, MIDI, 1-Wire, AXI4-Stream, NoC links,
+> WS2812. No new silicon.
 
 > **2. A protocol compiler, from a table to a chip image.** Write one row per interface; the compiler allocates
 > state machines and pins, computes the clock dividers (error typically under 0.01 %), generates and assembles the
@@ -48,7 +49,9 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 > **4. Confidential compute on the wire.** A linear homomorphic-encryption MAC adds LWE ciphertexts (mod 2^32, n up
 > to 511) and multiplies them by plain weights without the key: encrypted sums, VWAP numerators and linear scores.
 
-> **5. FIX at line rate.** A FIX tag=value engine parses one byte a clock, checks BodyLength, CheckSum and
+> **5. Trading protocols on the chip: FIX, ITCH, OUCH.** A NASDAQ ITCH 5.0 / MoldUDP64 feed filter and an OUCH 4.2 / SoupBinTCP
+> order gate with a pre-trade risk check (max shares, throttle, kill switch) run on the state machines
+> ([FINANCE.md](docs/FINANCE.md)). A FIX tag=value engine parses one byte a clock, checks BodyLength, CheckSum and
 > MsgSeqNum, extracts a chosen tag, finalizes outbound messages, and answers a TestRequest with a valid Heartbeat on
 > the lane by itself, with no host in the loop.
 
@@ -161,6 +164,9 @@ clock_hz = 50M
 `tools/pwhost.py` loads the image and starts all state machines together. A new protocol family is a few lines of
 Julia (`examples/protocols/ws2812.jl`). The compiler has 90 golden-model tests, each against an independent peer
 model or its partner protocol.
+
+Added after the silicon was frozen, in software only (the chip is unchanged): **LIN 2.x, DMX512, MIDI 1.0 and 1-Wire** (`jx/pwc/protocols_serial2.jl`,
+tests in `jx/test_serial2.jl`, worked example in [user guide, Part II](docs/USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire)).
 
 **A fast serial lane runs beside the barrel.** It is a SERDES at the full clock rate:
 - NRZ, NRZI and Manchester line coding;
@@ -333,7 +339,7 @@ BIST.
 - **Tests against independent models.** The golden-model suites run the chip against independent protocol peers:
   - core 64 tests, USB 19, 10BASE-T 16, fast lane 23;
   - coprocessors 48, learned engine 8, BIST 17;
-  - compiler 90.
+  - compiler 90; finance (ITCH, OUCH) 186; LIN, DMX512, MIDI, 1-Wire 787.
 - **Trace replay.** Every golden-model trace is replayed on the generated Verilog, comparing every output on every
   clock ([VERIFICATION.md](docs/VERIFICATION.md)): 55 traces, 8.83 M clocks, 0 mismatches on the current RTL.
 

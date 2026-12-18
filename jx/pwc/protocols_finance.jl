@@ -7,7 +7,7 @@
 #                       risk gate in the spirit of SEC 15c3-5: max shares per order, an orders-per-window throttle
 #                       (a second SM keeps the window), and a kill input; rejected orders never reach the wire.
 #
-# Wire formats, FIFO formats and rates: docs/FINANCE.md. Worked example: docs/guide_finance.md.
+# Wire formats, FIFO formats and rates: docs/FINANCE.md. Worked example: docs/USER_GUIDE.md#part-iii-with-the-protocol-compiler-itchmoldudp64-and-ouchsoupbintcp.
 # Tests: jx/test_finance.jl (independent peers in jx/peers_finance.jl). Host tools: tools/pwfin.py and the codecs at
 # the end of this file.
 

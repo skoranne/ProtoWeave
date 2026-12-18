@@ -120,6 +120,11 @@ execute datapath, docs/ARCHITECTURE.md); the compiler does that arithmetic.
 | `credit_tx`, `credit_rx` | 1 each | data, valid, credit | width | credit-based flit link; the receiver grants one credit per free FIFO slot |
 | `itch_moldudp64_rx` | 1 | data (8), req, ack, sop, gap | types, locates, locate_min/max, first_seq | NASDAQ ITCH 5.0 over MoldUDP64 on a 4-phase byte input: message filter by type and Stock Locate, sequence-gap markers; 1.98 MB/s parsed at 50 MHz ([FINANCE.md](FINANCE.md)) |
 | `ouch_soupbin_tx` | 1 (+1 throttle) | clk, data (1/2/4), frame, kill, flag, tok, take | clk_hz, width, max_shares, throttle_orders, throttle_window_us | NASDAQ OUCH 4.2 Enter Order over SoupBinTCP with a pre-trade risk gate (max shares, throttle, kill); rejected orders never reach the wire ([FINANCE.md](FINANCE.md)) |
+| `lin` | 2 | bus (uio, open drain) or tx, rx | baud (1k-20k), break_bits >= 13, delimiter_bits, break_threshold, respond_id, trigger | LIN 2.x commander and responder: break / sync / PID, responder answers its PID (whole byte compared, so bad parity is ignored); PID and classic / enhanced checksum on the host ([user guide, Part II](USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire)) |
+| `dmx_tx` | 1 | tx | break_us >= 88, mab_us >= 8 | DMX512 (E1.11) 250 kbaud 8N2, start code + up to 512 slots, two per FIFO word; 8 ticks/bit |
+| `dmx_rx` | 1 | rx | break_us | break detection (timeout on the dominant), 0x100 packet marker, framing errors flagged; 16 ticks/bit |
+| `midi_rx`, `midi_tx`, `midi` | 1, 1, 2 | rx, tx | drop (real-time bytes), error_flag | MIDI 1.0 31250 8N1; framing, running status, real time and SysEx on the host (`PWC.MidiParser`, `tools/pwserial2.py`) |
+| `onewire` | 1 | bus (uio, open drain) | tick_hz, overdrive | 1-Wire master, AN126 standard + overdrive timing per command: reset / presence, 1-8 slots per FIFO word; CRC-8 and SEARCH ROM on the host |
 
 ### USB, I2C, Ethernet
 
@@ -157,6 +162,13 @@ machines handle bit timing; the host handles the framing, which keeps the progra
 - Host bandwidth: the TX FIFO holds 64 bits and the RX FIFO 60, so the host must move one word per 16 bits each way
   while a frame is on the bus. Through the SPI host port (SCK <= clk/16) that is comfortable for one direction at
   500 kb/s and for both at 125 kb/s (the test that transmits and listens at once runs at 125 kb/s).
+
+### LIN, DMX512, MIDI, 1-Wire
+
+Software-only families added after the silicon was frozen (`jx/pwc/protocols_serial2.jl`, host codecs in `host_serial2.jl` and
+`tools/pwserial2.py`, examples `serial2.json` / `serial2.md` / `lin_midi.md`, tests `jx/test_serial2.jl`). The
+worked example of how they were written, with the tick counting, peers, measured timing and what is not covered, is
+[user guide, Part II](USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire).
 
 ### NoC links
 
