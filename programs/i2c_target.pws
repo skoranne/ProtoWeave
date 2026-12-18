@@ -1,0 +1,212 @@
+; I2C target (peripheral), 7-bit address, standard (100 kHz) and fast (400 kHz) mode, on open-drain pins
+; SDA = uio4, SCL = uio5 (external pull-ups). Loaded by the protocol compiler (`i2c_target`, jx/pwc/protocols_targets.jl)
+; with the pins, AW = address << 1 and SU (extra setup ticks) replaced; docs/USER_GUIDE.md Part IV has the timing.
+;
+; RX FIFO: 0x100 | address byte (bit 0 = R/W) when a START / repeated START addresses us (ACKed), then one word per
+;          byte the controller writes (ACKed). Both stretch SCL while the RX FIFO is full: no byte is ever lost.
+; TX FIFO: the bytes a read returns, low 8 bits, one word per byte, taken only when the controller asks for the byte
+;          (after the address ACK, and after each controller ACK); SCL is stretched while the TX FIFO is empty.
+;          A controller NACK ends the read; nothing is prefetched, so unused words stay for the next read.
+; Wrong address: no ACK, the target follows the bus until the next START.
+;
+; clkdiv 1: one step every 4 clocks (80 ns at 50 MHz). Y stays 0, so `wait ... timeout` is a one-step test that sets
+; C when the pin is not at the level (and never stalls). X counts bits. jmp_pin = SDA.
+; While SCL is high after a bit was sampled, the target polls SDA and SCL (3 steps, 12 clocks per round): an SDA
+; change counts as START / STOP only if SCL is still high one step later (otherwise it was a data change right after
+; SCL fell, tHD;DAT = 0). Timing comments: r / f = the SCL rising / falling edge at the pin; inputs are visible to
+; the SM 2 clocks later; a pin written at step t is on the pad at t + 1.
+.program i2c_target
+.define SDA uio4
+.define SCL uio5
+.define AW 0xA0
+.define SU 2
+.clkdiv 1
+.od (1<<SDA)|(1<<SCL)
+.init_pins (1<<SDA)|(1<<SCL) (1<<SDA)|(1<<SCL)
+.out SDA 1
+.in SDA
+.jmp_pin SDA
+.shift out=left in=left
+
+    set y, 0
+; ---------------------------------------------------------------- not addressed: follow the bus until a START
+idle:
+    wait 1 gpio SCL
+    jmp pin, i1
+i0:                             ; SCL high, SDA low: watch for SDA rising (STOP) until SCL falls
+    jmp pin, ic0
+    wait 0 gpio SCL timeout     ; C = SCL still high
+    jmp c, i0
+    jmp idle
+ic0:
+    wait 0 gpio SCL timeout
+    jmp c, i1                   ; STOP: the bus is free (SCL and SDA high)
+    jmp idle
+i1:                             ; SCL high, SDA high: watch for SDA falling (START) until SCL falls
+    jmp !pin, ic1
+    wait 0 gpio SCL timeout
+    jmp c, i1
+    jmp idle
+ic1:
+    wait 0 gpio SCL timeout
+    jmp nc, idle                ; SCL had fallen: a data change, not a START
+; ---------------------------------------------------------------- START / repeated START: the address byte
+start:
+    set x, 1
+    mov isr, x                  ; ISR = 1: after 8 bits it holds 0x100 | address byte
+    set x, 6
+    wait 0 gpio SCL             ; the START's SCL fall (>= tHD;STA later)
+abit:                           ; address bits 7..1
+    wait 1 gpio SCL             ; r+2 .. r+5
+    jmp pin, ab1                ; <= r+9: SDA sampled while SCL is high
+    in pins, 1                  ; <= r+13 (tHIGH >= 30 clocks at 400 kHz)
+ap0:
+    jmp pin, ac0
+    wait 0 gpio SCL timeout
+    jmp c, ap0
+    jmp x--, abit               ; SCL low (seen by f+13): next bit
+    jmp alast
+ac0:
+    wait 0 gpio SCL timeout
+    jmp c, i1                   ; STOP
+    jmp x--, abit
+    jmp alast
+ab1:
+    in pins, 1
+ap1:
+    jmp !pin, ac1
+    wait 0 gpio SCL timeout
+    jmp c, ap1
+    jmp x--, abit
+    jmp alast
+ac1:
+    wait 0 gpio SCL timeout
+    jmp c, start                ; repeated START
+    jmp x--, abit
+alast:                          ; bit 0: R/W
+    wait 1 gpio SCL
+    jmp pin, al1
+    in pins, 1
+    xor isr, AW
+    tst isr, 0xfe               ; Z = the address is ours (ISR = 0x100 | R/W)
+lp0:
+    jmp pin, lc0
+    wait 0 gpio SCL timeout
+    jmp c, lp0
+    jmp aack
+lc0:
+    wait 0 gpio SCL timeout
+    jmp c, i1                   ; STOP
+    jmp aack
+lc1:
+    wait 0 gpio SCL timeout
+    jmp c, start                ; repeated START
+    jmp aack
+al1:
+    in pins, 1
+    xor isr, AW
+    tst isr, 0xfe
+lp1:
+    jmp !pin, lc1
+    wait 0 gpio SCL timeout
+    jmp c, lp1
+aack:                           ; SCL fell after the R/W bit: the poll's wait sees it by f+13, so we get here by
+                                ; f+17 (lp1) or f+21 (lp0; lc0 / lc1 see the SDA change by f+9, here by f+21)
+    jmp nz, idle                ; not our address: no ACK
+    setp SDA, 0                 ; <= f+29: ACK on the pad by f+30 (0.60 us at 50 MHz; tVD;ACK <= 0.9 us)
+    setp SCL, 0                 ; <= f+33: hold SCL low (pad f+34) while the host is served (clock stretching)
+    xor isr, AW                 ; 0x100 | address byte
+    tst isr, 1                  ; Z = write
+    push block                  ; the address word (stretches while the RX FIFO is full)
+    jmp nz, rd
+    setp SCL, 1                 ; release SCL: the ACK clock (SDA was set >= 5 steps earlier)
+    wait 1 gpio SCL
+    wait 0 gpio SCL
+    setp SDA, 1                 ; release SDA after the ACK clock
+; ---------------------------------------------------------------- write: bytes from the controller
+dbyte:
+    set x, 6
+dbit:
+    wait 1 gpio SCL
+    jmp pin, db1
+    in pins, 1
+dp0:
+    jmp pin, dc0
+    wait 0 gpio SCL timeout
+    jmp c, dp0
+    jmp x--, dbit
+    jmp dlast
+dc0:
+    wait 0 gpio SCL timeout
+    jmp c, i1                   ; STOP
+    jmp x--, dbit
+    jmp dlast
+db1:
+    in pins, 1
+dp1:
+    jmp !pin, dc1
+    wait 0 gpio SCL timeout
+    jmp c, dp1
+    jmp x--, dbit
+    jmp dlast
+dc1:
+    wait 0 gpio SCL timeout
+    jmp c, start                ; repeated START
+    jmp x--, dbit
+dlast:                          ; bit 0 of the byte
+    wait 1 gpio SCL
+    jmp pin, dl1
+    in pins, 1
+el0:
+    jmp pin, ec0
+    wait 0 gpio SCL timeout
+    jmp c, el0
+    jmp dack
+ec0:
+    wait 0 gpio SCL timeout
+    jmp c, i1
+    jmp dack
+ec1:
+    wait 0 gpio SCL timeout
+    jmp c, start
+    jmp dack
+dl1:
+    in pins, 1
+el1:
+    jmp !pin, ec1
+    wait 0 gpio SCL timeout
+    jmp c, el1
+dack:                           ; SCL fell after bit 0: here by f+17 (el1) or f+21 (el0, ec0, ec1)
+    setp SDA, 0                 ; <= f+25: ACK (pad f+26 = 0.52 us)
+    setp SCL, 0                 ; <= f+29: hold SCL (pad f+30)
+    push block [SU]             ; the byte (stretches while the RX FIFO is full); SDA to SCL released >= 12 + 4 SU
+    setp SCL, 1
+    wait 1 gpio SCL
+    wait 0 gpio SCL
+    setp SDA, 1
+    jmp dbyte
+; ---------------------------------------------------------------- read: bytes to the controller
+rd:
+    pull block                  ; the first byte (stretches while the TX FIFO is empty)
+    out null, 8                 ; byte in OSR[15:8], MSB first
+    set x, 7
+    setp SCL, 1                 ; release SCL: the address ACK clock
+    wait 1 gpio SCL
+    wait 0 gpio SCL
+tbit:
+    out pins, 1                 ; after the fall: <= f+13 (pad f+14 = 0.28 us; tVD;DAT <= 0.9 us)
+tclk:
+    wait 1 gpio SCL
+    wait 0 gpio SCL             ; f+2 .. f+5
+    jmp x--, tbit
+    setp SDA, 1                 ; release SDA for the controller's ACK / NACK
+    wait 1 gpio SCL
+    jmp pin, i1                 ; NACK: the read is over (SCL high, SDA high: wait for Sr / STOP)
+    wait 0 gpio SCL
+    setp SCL, 0                 ; <= f+9: hold SCL while the next byte is fetched (pad f+10)
+    pull block                  ; NEXT: stretches while the TX FIFO is empty
+    out null, 8
+    out pins, 1                 ; <= f+21: bit 7 (pad f+22; f+34 with requests=true)
+    set x, 7 [SU]               ; >= 8 + 4 SU clocks of tSU;DAT if SCL was held past the controller's tLOW
+    setp SCL, 1
+    jmp tclk

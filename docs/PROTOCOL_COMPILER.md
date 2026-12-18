@@ -125,6 +125,8 @@ execute datapath, docs/ARCHITECTURE.md); the compiler does that arithmetic.
 | `dmx_rx` | 1 | rx | break_us | break detection (timeout on the dominant), 0x100 packet marker, framing errors flagged; 16 ticks/bit |
 | `midi_rx`, `midi_tx`, `midi` | 1, 1, 2 | rx, tx | drop (real-time bytes), error_flag | MIDI 1.0 31250 8N1; framing, running status, real time and SysEx on the host (`PWC.MidiParser`, `tools/pwserial2.py`) |
 | `onewire` | 1 | bus (uio, open drain) | tick_hz, overdrive | 1-Wire master, AN126 standard + overdrive timing per command: reset / presence, 1-8 slots per FIFO word; CRC-8 and SEARCH ROM on the host |
+| `spi_target` | 1 | sck, mosi, cs (inputs), miso (uio: released while CS is inactive) | mode 0-3, bits 2-16, bit_order, cs_active, fill | SPI peripheral, full duplex at clkdiv 1; SCK up to clock/24 (2.08 MHz at 50 MHz, each half >= 12 clocks); MISO word preloaded, driven within 10 clocks of CS ([user guide, Part IV](USER_GUIDE.md#part-iv-with-the-protocol-compiler-spi-and-i2c-targets)) |
+| `i2c_target` | 1 | sda, scl (uio, open drain) | address, scl_hz (100k / 400k), requests | I2C peripheral (programs/i2c_target.pws): START / Sr / STOP, 7-bit address ACK, write to RX, read from TX until NACK, clock stretching on a full RX / empty TX FIFO; UM10204 timing checked by tick counting (Part IV) |
 
 ### USB, I2C, Ethernet
 

@@ -199,6 +199,7 @@ model or its partner protocol.
 
 Added after the silicon was frozen, in software only (the chip is unchanged): **LIN 2.x, DMX512, MIDI 1.0 and 1-Wire** (`jx/pwc/protocols_serial2.jl`,
 tests in `jx/test_serial2.jl`, worked example in [user guide, Part II](docs/USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire)).
+Also software only: **SPI and I2C target roles** (`spi_target` modes 0-3 up to 2.08 MHz SCK, `i2c_target` 100/400 kHz with clock stretching), so one chip runs both controller and target roles at once ([user guide, Part IV](docs/USER_GUIDE.md#part-iv-with-the-protocol-compiler-spi-and-i2c-targets), tests in `jx/test_targets.jl`).
 
 **A fast serial lane runs beside the barrel.** It is a SERDES at the full clock rate:
 - NRZ, NRZI and Manchester line coding;
