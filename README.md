@@ -14,6 +14,7 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 
 <p align="center">
   <a href="docs/DATASHEET.md"><b>Datasheet</b></a> ·
+  <a href="docs/PROTOCOLS.md"><b>Protocol coverage</b></a> ·
   <a href="docs/PROTOCOL_COMPILER.md">Protocol compiler</a> ·
   <a href="docs/LEARNED_PROTOCOLS.md">Learned protocols</a> ·
   <a href="docs/COPROCESSORS.md">Encrypted compute and FIX</a> ·
@@ -27,8 +28,20 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 | **4** | **1** | **~96 k** | **50 MHz** |
 |:---:|:---:|:---:|:---:|
 | protocol state machines running at once | shared 4 KB SRAM for programs, frames, tables, ciphertexts | cells on 1.23 mm² (8x4 tiles) | signed off at all corners, DRC/LVS clean |
-| **12+** | **100 / 100** | **n = 511** | **0** |
-| protocol families with checked examples, UART to USB 1.1 and 10BASE-T | unseen transactions answered after learning I2C, CAN and USB | LWE ciphertext length of the on-chip homomorphic MAC (128-bit security size) | mismatches in 8.8 M clocks of trace replay, RTL against the golden model |
+| **19** | **100 / 100** | **n = 511** | **0** |
+| protocol families tested against independent peers, UART to USB 1.1, 10BASE-T and NASDAQ ITCH ([coverage](docs/PROTOCOLS.md)) | unseen transactions answered after learning I2C, CAN and USB | LWE ciphertext length of the on-chip homomorphic MAC (128-bit security size) | mismatches in 8.8 M clocks of trace replay, RTL against the golden model |
+
+> **For the judges: where each deliverable is**
+>
+> | requested | where |
+> |---|---|
+> | public repo: RTL, tests, passing GDS and precheck | RTL: [`src/pw_core.v`](src/pw_core.v), generated from [`jx/pw_core.jl`](jx/pw_core.jl), and [`src/project.v`](src/project.v). Tests: `jx/test_*.jl` and the cocotb bench [`test/`](test/). CI for the submission, all jobs green at 50 MHz (gds, precheck, gate-level test, docs): [run 50197831665](https://github.com/skoranne/ProtoWeave/actions/runs/50197831665). The GDS viewer site is served from `main`. |
+> | protocols demonstrated | [docs/PROTOCOLS.md](docs/PROTOCOLS.md): every family in one table. Includes the UART / SPI / I2C sweep at the standard settings, concurrency, and the USB and Ethernet "done on chip" checklists. The tables are written by `jx/test_matrix.jl`. |
+> | architecture and ISA | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/ISA.md](docs/ISA.md), and the full [datasheet](docs/DATASHEET.md) (register map, pins, timing) |
+> | assembler, toolchain, example programs | assembler [`tools/pwasm.py`](tools/pwasm.py), programs in [`programs/`](programs/), protocol compiler [`jx/pwc/`](jx/pwc/) with specs in [`examples/protocols/`](examples/protocols/), host driver [`tools/pwhost.py`](tools/pwhost.py), [user guide](docs/USER_GUIDE.md) (three worked protocols) |
+> | verification write-up | [docs/VERIFICATION.md](docs/VERIFICATION.md) (golden model, trace replay on the RTL, cocotb RTL and gate level, sign-off), [docs/FORMAL.md](docs/FORMAL.md) (Lean and SymbiYosys) |
+> | demo | [`tools/pw_mpy_demo.py`](tools/pw_mpy_demo.py) on the RP2350 demo board, and "How to test" in [docs/info.md](docs/info.md) |
+> | reprogrammability | LIN, DMX512, MIDI, 1-Wire, ITCH and OUCH were added after the silicon was frozen, in software only ([PROTOCOLS.md, section 3](docs/PROTOCOLS.md#3-protocols-it-was-not-designed-for)) |
 
 ## What makes it different
 
@@ -63,6 +76,25 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 > `pw_step(state, inputs) -> (state, outputs)` ([`jx/pw_core.jl`](jx/pw_core.jl)), compiled to Verilog by
 > **[JuliaXLS](https://juliaxls.ai)**. The same function is the golden model for 285 tests against independent
 > protocol peers, Lean proofs and SymbiYosys properties, and every trace is replayed on the generated RTL.
+
+## Protocols
+
+Every row runs from software on the same silicon, and is tested against a peer written from the protocol's
+specification. The full table, with roles, rates, the hardware/host split and the tests behind each family, is in
+**[docs/PROTOCOLS.md](docs/PROTOCOLS.md)**.
+
+| protocol | settings shown working (golden model, through the host SPI pins) | on the chip |
+|---|---|---|
+| UART | TX 1200 to 1.5625 Mbaud, RX 1200 to 460800 baud, at 50 and 48 MHz; 8N1, 7E1, 8E1, 8O2, 7O2; RX receives with the sender off by up to +-5 % | framing, parity, centre sampling |
+| SPI controller | modes 0-3 at 100 kHz, 1 MHz and 1.5625 MHz; 8-bit MSB and 16-bit LSB words | SCK, CS, full duplex |
+| I2C controller | 100 kHz, 400 kHz, 1 MHz: write, repeated-START read, NACK; tLOW and tHIGH measured within UM10204 limits | the whole byte protocol, clock stretching |
+| USB 1.1 | low-speed device at 1.5 Mb/s; full-speed framing at 12 Mb/s on the lane | NRZI, bit stuffing, CRC16, SYNC, EOP, handshakes in the turnaround |
+| 10BASE-T | link pulses, FLP auto-negotiation, frames with FCS (ARP, ping) | Manchester, clock recovery, preamble/SFD, CRC-32, NLP/FLP |
+| CAN 2.0, LIN 2.x, DMX512, MIDI, 1-Wire, WS2812 | 125/500 kb/s CAN with arbitration; LIN commander and responder; DMX 512 slots; 1-Wire standard and overdrive | bit timing, arbitration, breaks, slots |
+| AXI4-Stream, 4-phase, 2-phase, credit links | source and sink with back-pressure | handshakes, credits |
+| ITCH 5.0 / MoldUDP64, OUCH 4.2 / SoupBinTCP, FIX | feed filter at 1.98 MB/s; order gate with risk checks; FIX parse, check and auto-reply | parsing, filtering, risk gate |
+| learned (I2C, CAN, USB LS) | 100/100 unseen transactions answered after watching a real device | timing, sync, response tables |
+| at the same time | UART + SPI + I2C + CAN on the four SMs; USB full speed or 10BASE-T on the lane beside SM protocols | |
 
 ## The protocol compiler in 30 seconds
 
@@ -359,6 +391,8 @@ BIST.
 
 ## Documents
 
+- [docs/PROTOCOLS.md](docs/PROTOCOLS.md): protocol coverage: every family, the contest brief point by point, the
+  UART / SPI / I2C / concurrency sweep written by `jx/test_matrix.jl`, and the families added after the silicon froze.
 - [docs/info.md](docs/info.md): Tiny Tapeout datasheet page (how it works, how to test).
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): block diagram, host protocol and register map.
 - [docs/ISA.md](docs/ISA.md): instruction set and assembler directives.
@@ -418,6 +452,8 @@ cd test && make -B GATES=yes                      # cocotb, gate level (after ha
 python3 tools/pwasm.py programs/uart_tx.pws       # assemble a program
 julia --project=<env> jx/pwc/pwc.jl examples/protocols/mixed.md -o out/   # compile a protocol spec to a chip image
 julia --project=<env> jx/test_compiler.jl          # protocol compiler tests (golden model)
+julia --project=<env> jx/test_matrix.jl            # conformance sweep: writes docs/protocol_matrix.json and the
+                                                  #   tables in docs/PROTOCOLS.md
 julia --project=<env> jx/learn/test_lpe.jl         # learned protocol engine study (I2C, CAN, USB LS)
 ```
 
