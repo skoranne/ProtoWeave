@@ -357,5 +357,6 @@ include("protocols_noc.jl")
 include("protocols_can.jl")
 include("protocols_lane.jl")
 include("host.jl")
+include("protocols_finance.jl")
 
 end # module

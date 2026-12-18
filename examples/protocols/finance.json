@@ -1,0 +1,9 @@
+{ "clock_hz": 50000000,
+  "channels": [
+    {"name": "feed", "protocol": "itch_moldudp64_rx",
+     "pins": {"data": "uio0", "req": "ui0", "ack": "uo0", "sop": "ui1", "gap": "v0"},
+     "types": "AEP", "locates": [1, 300, 9000]},
+    {"name": "orders", "protocol": "ouch_soupbin_tx",
+     "pins": {"clk": "uo1", "data": "uo2", "frame": "uo6", "kill": "v0", "flag": "v1", "tok": "v2", "take": "v3"},
+     "width": 4, "max_shares": 10000, "throttle_orders": 100, "throttle_window_us": 1000}
+  ] }
