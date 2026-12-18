@@ -17,6 +17,21 @@ step: `bsc_julia/tools/postroute_sim/` (README there).
 `tb_gl.v` compares, every clock, the netlist's outputs with the RTL's and the RTL's with the golden model's.
 `sram_sim.v` is the macro model with zeroed contents and the liberty clk -> dout delay (0.96 ns).
 
-Results on out60_v2 (60 % utilisation, 25 ns): zero delay, first 30 k clocks of all 55 traces: netlist = RTL on every
-clock. SDF-timed (CVC): t44 and t37 complete, 0 mismatches against the RTL and the golden model, no timing-check
-violations; the full sweep runs with `run_sdf.sh`.
+Results on out60_v2 (60 % utilisation, 25 ns clock), SDF-timed in CVC, all 55 traces run to the end (8.83 M clocks):
+
+| traces | netlist vs RTL | RTL vs golden model |
+|---|---|---|
+| 52 of 55 | 0 mismatches | 0 mismatches |
+| t52, t54 (memory BIST with injected stuck-at faults; repair around a bad quarter) | 0 mismatches | differ from clock 44273: the golden model injects SRAM faults (`sim.sa0` / `sim.sa1`) that a pin-level bench with a fault-free SRAM model cannot reproduce |
+| t50 (USB low-speed, learned engine) | 0 mismatches | X from clock 498330 (see below) |
+
+No setup or hold timing-check violations in any trace.
+
+**t50.** `project_sky130.v` keeps the last SRAM read word in `hold`, a register without reset (it imitates the IHP
+macro, whose output holds the last read). From reset to the first SRAM read, `hold` is X in simulation, and from
+clock 336208 that X reaches the SRAM control logic and later `uio_oe`. With `hold` set at time 0 to 0x00000000,
+0xffffffff or 0xa5a5a5a5 (`initial r.hold = ...` in the bench), the RTL matches the golden model on all 890265 clocks
+of t50 in every case: the value is never used, the X is simulation pessimism. The netlist matches the RTL either way.
+
+The bench streams the trace one line per clock (`$fscanf`); an earlier version loaded it with `$readmemh` into a
+2 M-entry array, which went X past several hundred thousand clocks in CVC on the long traces (t32, t46, t50).
