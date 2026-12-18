@@ -888,3 +888,382 @@ before the first run.
 11. **The frame pin before the image is loaded.** uo6 is low until the image sets its idle level, which a receiver
     attached at reset sees as an empty frame. The tests attach the line receiver after loading.
 12. **`const` inside a `@testset`.** Julia rejects it. The helpers live at top level in the test file.
+
+# Part IV. With the protocol compiler: SPI and I2C targets
+
+The chip already had the controller roles (`spi_ctrl`, `i2c_ctrl`). This part adds the target (peripheral) roles,
+again in software only, as two protocol-compiler families. With both, one chip can be an SPI or I2C controller and a
+target at the same time, on different state machines.
+
+| family | protocol | SMs | file |
+|---|---|---|---|
+| SPI target, modes 0-3 | `spi_target` | 1 | `jx/pwc/protocols_targets.jl` (the program is generated) |
+| I2C target, 100 / 400 kHz | `i2c_target` | 1 | same; the program is `programs/i2c_target.pws`, loaded with `template` |
+
+The other files:
+- `jx/peers_targets.jl`: the controller peers (an SPI controller from the mode table, an I2C controller from NXP
+  UM10204) and board wires for one-chip loopback.
+- `jx/test_targets.jl`: the tests.
+- `examples/protocols/targets.{md,json}`: all four roles on one chip.
+- `PWC.I2cRegisterFile` / `PWC.i2c_regfile!` (in `protocols_targets.jl`): an EEPROM-style register file served by
+  the host.
+
+### 1. The spec rows
+
+```
+clock_hz = 50M
+
+| name   | protocol   | sm | pins                                  | params                           |
+|--------|------------|----|---------------------------------------|----------------------------------|
+| flash  | spi_ctrl   | 0  | sck=uo1 mosi=uo2 miso=uio2 cs=uo3     | sck_hz=1M mode=3 bits=8          |
+| periph | spi_target | 1  | sck=ui0 mosi=ui1 miso=uio2 cs=ui2     | mode=3 bits=8 sck_hz=1M          |
+| bus    | i2c_ctrl   | 2  | sda=uio0 scl=uio1                     | scl_hz=400k                      |
+| dev    | i2c_target | 3  | sda=uio4 scl=uio5                     | address=0x50 scl_hz=400k         |
+```
+
+This is `examples/protocols/targets.md`. On a board, wires join uo1-uo3 to ui0-ui2, MISO is the one pin uio2 (the
+compiler warns that two channels use it, which is intended here), and uio0/uio1 and uio4/uio5 are joined into one
+I2C bus with pull-ups. For a real peripheral, use only the target rows.
+
+Pins and parameters:
+- **`spi_target`**: `sck`, `mosi`, `cs` are inputs (ui0-4, uio, or virtual pins). `miso` is an output. On a uio pin
+  it is released (input) while CS is inactive, so several targets can share MISO; on a uo or virtual pin it is
+  always driven. Parameters: `mode` 0-3, `bits` 2-16, `bit_order` msb / lsb, `cs_active` 0 / 1, `fill` (the MISO
+  word sent when the TX FIFO is empty, default 0xffff), and optionally `sck_hz`, which the compiler checks against
+  the maximum.
+- **`i2c_target`**: `sda` and `scl` must be uio pins: the generator sets them open drain, and they need external
+  pull-ups. Parameters: `address` (7 bit, 0x08-0x77), `scl_hz` (100k or 400k: the timing the compiler checks the
+  program against), and `requests` (below).
+
+### 2. What goes where
+
+A target cannot pace the bus. The controller's clock decides when every bit happens, so everything that has to
+happen within a bit time is on the chip, and the host only moves words:
+
+| on the chip | on the host |
+|---|---|
+| SPI: following SCK, sampling MOSI, shifting MISO, CS framing, releasing MISO | the words to send, before the controller asks for them |
+| I2C: START / STOP detection, address match, ACK, data bits, clock stretching | the register-pointer logic of an EEPROM-style device (optional) |
+
+**SPI has no flow control.** The controller will not wait. Two rules follow:
+- when the TX FIFO is empty, the target sends the `fill` word;
+- when the RX FIFO is full, the word is dropped (`push noblock`). The bit alignment is kept, so the next word is
+  correct.
+
+**I2C has flow control: clock stretching.** The target holds SCL low while the host is behind, so nothing is ever
+lost. It stretches at the ACK of a written byte when the RX FIFO is full, and before a read byte when the TX FIFO is
+empty.
+
+**FIFO formats:**
+
+```
+spi_target  TX: MISO words (low `bits` bits)        RX: MOSI words (low `bits` bits)
+i2c_target  RX: 0x100 | address byte (R/W in bit 0) at each START that addresses us, then one word per written byte
+            TX: one read byte per word (low 8 bits)
+            requests=true: RX also gets 0x200 each time the controller asks for another read byte
+```
+
+### 3. The timing model: what an SM can see
+
+Both targets run at clkdiv 1. Three facts set every limit below:
+
+1. **An SM steps once every 4 clocks.** The four SMs share one execute datapath (the barrel), so each one steps every
+   4 clocks. At 50 MHz that is 80 ns per step.
+2. **Inputs are synchronised.** A pin that changes at clock e is visible to the SM from e + 2 (two flip-flops). A
+   `wait` that is already waiting therefore passes at e+2 .. e+5, depending on where e falls in the 4-clock step
+   grid. The tests run every edge at all four phases of that grid.
+3. **Outputs are registered.** A pin written by the step at clock t is on the pad at t + 1.
+
+**A `wait` can watch only one pin.** Both programs need to watch two lines at once: SPI watches SCK and CS, I2C
+watches SCL and SDA. The building block is a `wait ... timeout` with Y = 0. It does not stall: it sets the C flag
+when the pin is not at the level. Both programs keep Y at 0 for the whole run. So `wait 0 gpio CS timeout` followed
+by `jmp c` is a one-step test of a second pin, and `jmp pin` (EXECCTRL jmp_pin) tests the first.
+
+### 4. The SPI target, walked through
+
+The generator `spi_target_program` writes a program of 41-95 instructions (8 bits: 67). It is unrolled: one block per
+bit of the word. That way the extra work at the end of a word can go into whichever half-period has room for it.
+Mode 0, 8 bits, MSB first, CS active low, MISO on uio2 (abridged):
+
+```
+    mov x, ~null            ; X = fill word
+    set y, 0                ; Y = 0 for the one-step tests
+    mov osr, x / out null, 8 / out pins, 1     ; bit 0 of the pending word is in the pin register
+idle_f1:                    ; a fill word is pending
+    jmp txne, refill side 0 ; data arrived: use it instead
+    wait 0 gpio CS timeout side 0
+    jmp c, idle_f1 side 0
+    jmp gap_f side 1        ; CS active: drive MISO
+refill: pull block / out null, 8 / out pins, 1
+idle_r1:                    ; a FIFO word is pending
+    wait 0 gpio CS side 0   ; MISO released (side-set pindirs) until CS asserts
+    jmp gap_r side 1        ; MISO driven 5 clocks later at most
+b0: in pins, 1              ; bit 0 (the gap loop saw the leading edge)
+    out pins, 1             ; MISO bit 1, right after the sampling edge
+    wait 0 gpio SCK
+    wait 1 gpio SCK         ; bit 1 .. bit 6: wait, in, out, wait
+    ...
+    wait 0 gpio SCK         ; end of bit 6
+    jmp txne, next_r        ; choose the next MISO word: FIFO or fill
+    mov osr, x
+    wait 1 gpio SCK         ; bit 7, fill copy
+    in pins, 1
+    push noblock            ; the MOSI word
+    out null, 8
+    out pins, 1             ; MISO bit 0 of the next word
+    wait 0 gpio SCK
+gap_f:                      ; between words: the next leading edge, or CS inactive
+    jmp pin, b0
+    wait 0 gpio CS timeout
+    jmp pin, b0
+    jmp nc, gap_f
+    jmp idle_f
+next_r: pull block          ; then the same last bit and gap loop, for the FIFO copy
+    ...
+```
+
+The design decisions:
+- **MISO changes right after the sampling edge.** The mode table says a target shifts on the opposite edge.
+  Waiting for that edge would put another `wait` on the critical path. Instead, the target changes MISO 11-14
+  clocks after the sampling edge. That is a hold time of at least 220 ns, with the data valid long before the next sampling edge. A
+  controller that samples on its sampling edge, as the mode table says, sees no difference. A controller that
+  samples late (a "delayed sampling" option) is not supported.
+- **The first bit is preloaded.** Bit 0 of the pending word is already in the pin register while MISO is released.
+  CS asserting only switches the direction (side-set on `jmp gap_r`). MISO is therefore driven with valid data at
+  most 10 clocks (200 ns) after CS asserts.
+- **The fill word is tracked by position.** The next word is chosen in the low phase of the second-to-last bit. If
+  the target pulled a fill word there and CS then went inactive, the host's next push would land behind it, shifted
+  by one word. To prevent that, the program forks at `jmp txne`. The rest of the word and its gap loop exist twice:
+  the fill copy exits to `idle_f`, which keeps polling the TX FIFO and swaps in real data (`refill`); the FIFO copy
+  exits to `idle_r`.
+- **CS is checked between words, not inside a word.** Checking CS inside a word would cost a step per bit. The gap
+  loop checks SCK every 8 clocks and CS every 16. CS may therefore change only between words, which is what SPI
+  controllers do. After the last word of a frame, the gap loop sees CS go inactive within 17 clocks, and MISO is
+  released within 34 (the peer allows 40).
+- **CPHA 1** has the same structure. The sampling edge is the trailing one, the gap loop waits for the leading edge,
+  and the word is pushed at the start of the next word (`push iffull noblock`, push_th = bits) or when CS goes
+  inactive. This keeps the end of the last bit short. The `iffull` stops an empty word being pushed at the first
+  word.
+
+#### Tick counting: the maximum SCK
+
+Let r be a leading edge at the pin, f = r + H the trailing edge, and the next leading edge r + P, with P = H + L.
+Take mode 0 (sampling on the leading edge). For one bit:
+
+```
+wait 1 gpio SCK     ; passes at t1 = r+2 .. r+5
+in pins, 1          ; t1+4 <= r+9: MOSI must not have changed yet. The controller changes it at f, visible at f+2,
+                    ;   so H >= 8
+out pins, 1         ; t1+8: pad at r+11 .. r+14 (MISO hold >= 11 clocks)
+wait 0 gpio SCK     ; t1+12 <= r+17: must still see the low level, i.e. come before r+P+2, so P >= 16
+```
+
+That is 4 steps (16 clocks) per bit. The limit comes from three places, each of which needs 12 clocks:
+- **The end of a word.** The second-to-last bit has two extra steps in its low phase (choosing the word). The last
+  bit has up to two extra steps in its high phase (`push`, and `in null` or `out null` when bits < 16).
+  - A low phase with two extra steps puts the next `wait 1` at f+5+12 = f+17. That must be by r'+5, so L >= 12.
+  - A high phase with two extra steps puts the trailing `wait` at t1+20 <= r+25. The next `wait 1` is then at
+    r+29, which must be by r+P+5, so P >= 24.
+- **The gap loop.** It sees the next word's leading edge at most 8 clocks after it becomes visible (by r+9), and
+  `in` runs by r+13. That must come before f+2, so H >= 12.
+
+The maximum is therefore **each half >= 12 clocks: SCK <= clock / 24 = 2.083 MHz at 50 MHz, at 50 % duty**.
+- **CPHA 1:** the extra steps sit in the last bit's high phase (choosing the word, before the trailing sampling
+  edge). Its tail after the last `in` is at most 3 steps, so the same 12 + 12 holds.
+- **The compiler** rejects `sck_hz` above clock / 24.
+
+Measured in the tests:
+- **At the limit:** 12 + 12 clocks passes in all 4 modes, for 8 and 16 bits MSB first and 8 and 5 bits LSB first,
+  at all 4 phases of the step grid. 12 + 13 (a drifting phase) also passes.
+- **Over the limit:** 11 + 11 clocks fails in some phase in every mode.
+- **The limit is per half-period, not per period.** In the sweep during development, 13 + 11 and 11 + 13 failed for
+  some configurations, as the L >= 12 and H >= 12 bounds predict.
+
+**Response latency:**
+- **A FIFO word is pending:** CS active to MISO driven is <= 10 clocks. The tests run CS to the first edge at 12
+  clocks, which leaves 2 clocks of setup, which the controller checks.
+- **A fill word is pending:** the idle loop also polls the TX FIFO, so CS is seen within 12 clocks and MISO is
+  driven within 22.
+
+### 5. The I2C target, walked through
+
+The program is checked in as `programs/i2c_target.pws` (141 instructions; it reads better as one listing than as a
+generator), and `i2c_target` loads it through `template` with these defines:
+- `SDA` and `SCL`;
+- `AW` = address << 1;
+- `SU` = extra setup ticks, computed from `scl_hz`.
+
+With `requests=true`, the generator also inserts three instructions before the read path's `pull`.
+
+**Following the bus.** jmp_pin = SDA. After each SCL rise the program samples SDA (`jmp pin`, then `in pins, 1`).
+While SCL stays high it polls, 3 steps per round:
+
+```
+ap0: jmp pin, ac0               ; SDA rose
+     wait 0 gpio SCL timeout    ; C = SCL still high
+     jmp c, ap0
+     jmp x--, abit              ; SCL fell: next bit
+ac0: wait 0 gpio SCL timeout    ; SDA changed: is SCL still high one step later?
+     jmp c, i1                  ; yes: STOP
+     jmp x--, abit              ; no: data changed right after SCL fell (tHD;DAT = 0 is legal)
+```
+
+**Telling START and STOP from data.** An SDA change counts as START or STOP only if SCL is still high one step
+(4 clocks) after the change is seen. Two facts make this exact:
+- the poll checks SCL every 12 clocks, and an SCL low phase is at least 65 clocks, so SCL cannot have fallen and
+  risen in between;
+- SDA and SCL go through the same synchroniser, so a data change after SCL fell is never seen before the fall.
+
+The same loop, with no bit counting, is the idle state (`idle` / `i0` / `i1`). It follows other targets'
+transfers until a START.
+
+**Address.**
+- At START, ISR = 1. After 8 bits it holds 0x100 | address byte, which is also the RX marker word.
+- The last bit is unrolled, and its high phase computes the match: `xor isr, AW` then `tst isr, 0xfe` gives Z = ours.
+  The poll that follows only changes C.
+- After SCL falls, `jmp nz, idle` lets a wrong address go without an ACK. Otherwise the target pulls SDA low, holds
+  SCL, restores the word, and pushes it (`push block`, so it stretches while the RX FIFO is full). It then releases
+  SCL for the ACK clock.
+
+**Write:**
+- Each byte has 7 counted bits and an unrolled last bit.
+- At the last bit's fall the target ACKs, holds SCL, and pushes the byte (`push block [SU]`). It then releases SCL.
+- If the host keeps up, the hold ends long before the controller's own tLOW does, so the stretch is invisible: the
+  tests measure 0 stretched clocks.
+
+**Read:**
+- `pull block` (stretching while the TX FIFO is empty) and `out null, 8` put the byte in OSR[15:8].
+- Each bit is `out pins, 1` after the fall. An open-drain pin written 1 is released, so `out` both drives a 0 and
+  releases for a 1.
+- After the 8th bit the target releases SDA and samples the controller's ACK. On NACK it goes to `i1` and waits for
+  STOP or a repeated START. Nothing is prefetched, so words the controller did not read stay in the FIFO.
+
+#### Tick counting against UM10204
+
+At 50 MHz, worst cases from the comments in the program (f / r = the SCL falling / rising edge at the pin):
+
+| quantity | worst case | limit at 100 kHz | limit at 400 kHz | margin at 400 kHz | measured |
+|---|---|---|---|---|---|
+| SCL rise to the last SDA sample | 13 clocks (260 ns) | tHIGH >= 4.0 us | tHIGH >= 0.6 us | 340 ns | |
+| SDA edge to the check that confirms a START | 17 (340 ns) | tHD;STA >= 4.0 us | tHD;STA >= 0.6 us | 260 ns | |
+| SCL fall to ACK on SDA (address; data ACK 26) | 30 (600 ns) | tVD;ACK <= 3.45 us | tVD;ACK <= 0.9 us | 300 ns | 24 / 26 clocks |
+| SCL fall to a read bit on SDA | 14 (280 ns); first bit of a further byte 22 (34 with requests) | tVD;DAT <= 3.45 us | tVD;DAT <= 0.9 us | 460 ns (220) | |
+| SCL fall to SCL held (stretch) | 34 (680 ns) | tLOW >= 4.7 us | tLOW >= 1.3 us | 620 ns | |
+| SDA set to SCL released after a stretch | 8 + 4·SU: SU = 2 -> 16 (320 ns); SU = 0 -> 8 (160 ns) | tSU;DAT >= 250 ns | tSU;DAT >= 100 ns | 60 ns (70 ns at 100 kHz) | 16 / 8 clocks |
+
+- **Where the timing is checked.** `i2c_target` computes these margins (`i2c_target_clocks`) for the requested mode
+  and clock. It refuses a combination that misses one: 400 kHz at a 10 MHz clock is rejected. The margins go into
+  `report.md`.
+- **How the measurements are taken.** The controller peer measures the largest SCL-fall-to-SDA time and the smallest
+  setup time on the bits the target drives. The tests check them against UM10204 and against the worst cases above.
+- **Faster than nominal 400 kHz.** The target also passes at the fast-mode minimums (tLOW 1.3 us, tHIGH 0.6 us, i.e.
+  526 kHz).
+
+### 6. The peers
+
+They are written from the specifications, not from the programs (`jx/peers_targets.jl`):
+
+- **`SpiController`** drives SCK / MOSI / CS on chip inputs with exact edge times:
+  - `hi` / `lo` clocks per half, CS-to-first-edge `tcss`, gaps between words, CS toggling between words;
+  - from the mode table: CPHA 0 presents bit 0 at CS and shifts on trailing edges; CPHA 1 shifts on leading edges;
+  - it samples MISO at the sampling edge and flags any MISO change within 2 clocks either side (setup / hold);
+  - it counts clocks in which the chip drives MISO while CS has been inactive for more than 40 clocks.
+- **`I2cController`** queues START, repeated START, STOP, byte writes and reads with ACK / NACK as micro-operations:
+  - timing from UM10204 table 10: tLOW, tHIGH, tSU;STA, tHD;STA, tSU;STO, tBUF;
+  - tHD;DAT is selectable, and 0 (SDA changes in the same clock as SCL falls) is the hardest case for START / STOP
+    detection;
+  - clock stretching as the standard requires: after releasing SCL it waits for the line to go high, then counts
+    tHIGH.
+  - Its monitor records: tVD (in low phases that were not stretched); the setup time of target-driven bits; any SDA
+    change while SCL is high that the controller did not make; and stretched clocks.
+- **`BoardWires`** joins pins as on a board: uio pairs into one open-drain net, and chip outputs to ui inputs.
+  - Two SMs cannot make a wired-AND on one pin: the chip has one output register bit per pin. The loopback
+    therefore puts the I2C controller and target on different pins, joined by wires.
+
+### 7. The tests
+
+`jx/test_targets.jl`, about 3 minutes:
+
+- **SPI, the main matrix:**
+  - all 4 modes × (8 MSB, 8 LSB, 16 MSB, 16 LSB with CS active high, 12 LSB, 5 MSB with CS active high), at 1 MHz;
+  - two CS frames of 3 back-to-back words each;
+  - checks: MOSI words in the RX FIFO, MISO words at the controller, no setup / hold violation, and MISO released
+    while CS is inactive.
+- **SPI, CS toggling:** CS toggled between every word (one-word frames), in all 4 modes.
+- **SPI, maximum SCK:**
+  - 12 + 12 clocks in all modes, 8 / 16 / 5 bits, MSB and LSB first, at 4 phases, plus a 12 + 13 clock period;
+  - over the limit: 11 + 11 fails in some phase in every mode.
+- **SPI, response latency:** CS to the first edge in 12 clocks, all modes and phases.
+- **SPI, fill and refill:**
+  - an empty FIFO gives fill words, and data pushed while CS is inactive replaces the pending fill word;
+  - an underrun inside a frame;
+  - RX overflow drops words, and the next frame is still aligned.
+- **SPI, compiler checks:** SCK too fast, 1-bit words, MISO on the host pin.
+- **I2C, at 100 kHz and 400 kHz, with tHD;DAT 0 and 15 clocks:**
+  - a write (with its address word);
+  - a read ended by a NACK (the unread word stays queued);
+  - a combined write-index + repeated START + read;
+  - a wrong address (NACK, ignored), including an address one bit off.
+  - Every one checks the UM10204 timing and that the target never changes SDA while SCL is high.
+- **I2C, clock stretching under back-pressure:**
+  - 10 bytes written while the host pops only every 400 us;
+  - a read whose bytes the host provides 300 us late.
+  - Nothing is lost, SCL is held, and the timing is still met.
+- **I2C at the fast-mode minimums** (526 kHz).
+- **I2C, an EEPROM-style register file served by the host** (`requests=true`): write with an index, then
+  index + repeated START + read across several transactions.
+- **I2C, compiler checks:** a non-uio pin, 1 MHz, a clock too slow for 400 kHz, a reserved address.
+- **Spec formats:** `targets.json` and `targets.md` compile to the same image.
+- **Loopback, both roles concurrently:** `examples/protocols/targets.md` on one chip, with board wires.
+  - SM0 `spi_ctrl` (mode 3, 1 MHz) sends three CS frames of 4 words to SM1 `spi_target` and reads its 12 words back;
+  - meanwhile SM2 `i2c_ctrl` (400 kHz) writes 3 bytes to SM3 `i2c_target`, then reads 3 back;
+  - checks: every word in both directions, the I2C ACKs and address words, and no bus contention.
+
+Result: 290 of 290 checks pass. `jx/test_protocols.jl` (203), `jx/test_compiler.jl` (90), `jx/test_serial2.jl`
+(787) and `jx/test_finance.jl` (186) still pass.
+
+### 8. What is not covered
+
+- **SPI:**
+  - CS deasserted in the middle of a word: the target finishes the word with the next frame's bits. Restart the SM
+    (CTRL) to resynchronise.
+  - SCK above clock / 24, or a half-period under 12 clocks.
+  - Controllers that sample MISO late.
+  - 1-bit words; dual / quad SPI.
+  - An RX overflow flag (overflowing words are dropped silently).
+- **I2C:**
+  - 10-bit addresses, general call, more than one address.
+  - Fast-mode Plus (1 MHz): tVD;ACK <= 0.45 us is 22 clocks, less than the 30 the address-ACK path needs.
+  - The 50 ns spike filter: the synchroniser does not filter, so a glitch on SCL longer than about 2 clocks can be
+    taken as a clock edge.
+  - A START or STOP while the target is driving a read byte.
+  - SMBus timeouts and bus clear (a target that holds SDA low forever is not released).
+  - Without `requests=true`, the host cannot tell how many read bytes the controller will want. It should push only
+    what a read may consume, because nothing is prefetched and unread words stay for the next read.
+
+### 9. Pitfalls
+
+Items 1, 3 and 4 were hit as failing runs. Item 5 was found while writing the timing table. The others were
+designed around before the first run.
+
+1. **Undriven inputs float high in the model.** With CS active high, CS was "asserted" from reset until the
+   controller peer drove it. The target drove MISO, which counted as 24 clocks of driving while CS was inactive. The
+   test now drives the bus idle before the image is loaded, as a real board's pull resistors would.
+2. **Two SMs cannot share an open-drain pin.** Each pin has one output register bit, and the last SM to write it
+   wins, so a controller SM and a target SM on the same SDA do not form a wired-AND. Use two pin pairs and join them
+   on the board.
+3. **`const` inside a `@testset`.** Julia rejects it, as in Part III. The helpers live at top level.
+4. **tVD is not defined while the target stretches.** The first monitor reported a "tVD" of 3681 clocks: the
+   register-file test stretches while the host fetches a byte, and only the setup time to the SCL rise matters
+   then. The monitor now skips stretched low phases, and the setup time is checked instead.
+5. **Setup after a stretch.** The first read path released SCL 4 clocks (80 ns) after putting bit 7 on SDA. That is
+   less than tSU;DAT (100 ns). Writing the timing table above found it. The fix was to output the bit before
+   `set x` and put the [SU] delay on `set x`. The minimum setup is now 8 + 4·SU clocks, and the tests measure 8
+   (400 kHz) and 16 (100 kHz).
+6. **The SPI limit is per half-period.** 13 + 11 clocks (P = 24) fails where 12 + 12 passes. State the limit as a
+   minimum half-period, not as a frequency.
+7. **Y must stay 0.** Every `wait ... timeout` relies on it. A `jmp y--` or `set y` anywhere would turn the
+   one-step tests into stalls.
+8. **START / STOP versus a data change with tHD;DAT = 0.** An SDA change seen in the same poll round as the SCL
+   fall would look like a START. The check one step later, in the I2C program, is what keeps 0 hold times legal. The
+   tests run both tHD;DAT = 0 and 15 clocks.
