@@ -162,6 +162,9 @@ clock_hz = 50M
 Julia (`examples/protocols/ws2812.jl`). The compiler has 90 golden-model tests, each against an independent peer
 model or its partner protocol.
 
+Added after tape-out, in software only: **LIN 2.x, DMX512, MIDI 1.0 and 1-Wire** (`jx/pwc/protocols_serial2.jl`,
+tests in `jx/test_serial2.jl`, worked example in [docs/guide_serial.md](docs/guide_serial.md)).
+
 **A fast serial lane runs beside the barrel.** It is a SERDES at the full clock rate:
 - NRZ, NRZI and Manchester line coding;
 - bit stuffing, sync words, CRC;

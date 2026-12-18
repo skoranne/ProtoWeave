@@ -357,5 +357,7 @@ include("protocols_noc.jl")
 include("protocols_can.jl")
 include("protocols_lane.jl")
 include("host.jl")
+include("protocols_serial2.jl")
+include("host_serial2.jl")
 
 end # module
