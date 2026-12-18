@@ -207,6 +207,14 @@ This is additively homomorphic (linear) encryption: the chip does not multiply t
 - **Finalize:** fills in the outbound trailer and sequence number.
 - **Answer by itself:** replies to a TestRequest with a valid Heartbeat on the lane, with no host involvement.
 
+**Market data and order entry on the state machines** ([FINANCE.md](docs/FINANCE.md)). These two protocol-compiler
+families are software only:
+- **`itch_moldudp64_rx`** parses NASDAQ ITCH 5.0 over MoldUDP64 as the bytes arrive (1.98 MB/s, 55.9 k messages/s
+  at 50 MHz). It forwards only the messages whose type and Stock Locate pass the filter, and reports sequence gaps.
+- **`ouch_soupbin_tx`** sends OUCH 4.2 Enter Orders over SoupBinTCP behind a pre-trade risk gate: max shares, an
+  orders-per-window throttle and a kill switch. A rejected order never reaches the wire.
+- **The two are linked.** A gap on the feed can stop order entry.
+
 ### 5. It tests and repairs itself
 
 **Self-test and repair** ([DFT.md](docs/DFT.md)):

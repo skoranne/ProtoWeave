@@ -118,6 +118,8 @@ execute datapath, docs/ARCHITECTURE.md); the compiler does that arithmetic.
 | `hs4_tx`, `hs4_rx` | 1 each | data, req, ack | width | 4-phase bundled data (asynchronous NoC links) |
 | `hs2_tx`, `hs2_rx` | 1 each | data, req, ack | width | 2-phase (transition signalling) bundled data |
 | `credit_tx`, `credit_rx` | 1 each | data, valid, credit | width | credit-based flit link; the receiver grants one credit per free FIFO slot |
+| `itch_moldudp64_rx` | 1 | data (8), req, ack, sop, gap | types, locates, locate_min/max, first_seq | NASDAQ ITCH 5.0 over MoldUDP64 on a 4-phase byte input: message filter by type and Stock Locate, sequence-gap markers; 1.98 MB/s parsed at 50 MHz ([FINANCE.md](FINANCE.md)) |
+| `ouch_soupbin_tx` | 1 (+1 throttle) | clk, data (1/2/4), frame, kill, flag, tok, take | clk_hz, width, max_shares, throttle_orders, throttle_window_us | NASDAQ OUCH 4.2 Enter Order over SoupBinTCP with a pre-trade risk gate (max shares, throttle, kill); rejected orders never reach the wire ([FINANCE.md](FINANCE.md)) |
 
 ### USB, I2C, Ethernet
 
