@@ -28,7 +28,7 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 | **4** | **1** | **~96 k** | **50 MHz** |
 |:---:|:---:|:---:|:---:|
 | protocol state machines running at once | shared 4 KB SRAM for programs, frames, tables, ciphertexts | cells on 1.23 mm² (8x4 tiles) | signed off at all corners, DRC/LVS clean |
-| **19** | **100 / 100** | **n = 511** | **0** |
+| **21** | **100 / 100** | **n = 511** | **0** |
 | protocol families tested against independent peers, UART to USB 1.1, 10BASE-T and NASDAQ ITCH ([coverage](docs/PROTOCOLS.md)) | unseen transactions answered after learning I2C, CAN and USB | LWE ciphertext length of the on-chip homomorphic MAC (128-bit security size) | mismatches in 8.8 M clocks of trace replay, RTL against the golden model |
 
 > **For the judges: where each deliverable is**
@@ -88,6 +88,8 @@ specification. The full table, with roles, rates, the hardware/host split and th
 | UART | TX 1200 to 1.5625 Mbaud, RX 1200 to 460800 baud, at 50 and 48 MHz; 8N1, 7E1, 8E1, 8O2, 7O2; RX receives with the sender off by up to +-5 % | framing, parity, centre sampling |
 | SPI controller | modes 0-3 at 100 kHz, 1 MHz and 1.5625 MHz; 8-bit MSB and 16-bit LSB words | SCK, CS, full duplex |
 | I2C controller | 100 kHz, 400 kHz, 1 MHz: write, repeated-START read, NACK; tLOW and tHIGH measured within UM10204 limits | the whole byte protocol, clock stretching |
+| SPI target | modes 0-3, 2-16 bits, MSB/LSB first, up to SCK = clock/24 (2.08 MHz) | full-duplex shift, MISO preloaded before CS, high-Z when deselected |
+| I2C target | 100 and 400 kHz: address match, write, read to NACK, repeated START; timing margins from tick counting | the whole byte protocol, clock stretching on FIFO full/empty |
 | USB 1.1 | low-speed device at 1.5 Mb/s; full-speed framing at 12 Mb/s on the lane | NRZI, bit stuffing, CRC16, SYNC, EOP, handshakes in the turnaround |
 | 10BASE-T | link pulses, FLP auto-negotiation, frames with FCS (ARP, ping) | Manchester, clock recovery, preamble/SFD, CRC-32, NLP/FLP |
 | CAN 2.0, LIN 2.x, DMX512, MIDI, 1-Wire, WS2812 | 125/500 kb/s CAN with arbitration; LIN commander and responder; DMX 512 slots; 1-Wire standard and overdrive | bit timing, arbitration, breaks, slots |
