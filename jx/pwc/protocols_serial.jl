@@ -137,12 +137,22 @@ ACK / NACK. Open-drain pins: sda, scl (any two uio pins; external pull-ups). par
 TX FIFO: [15:8] byte, bit0 START, bit1 STOP, bit2 READ, bit3 NACK. RX FIFO: ACK bit (write) or byte (read).""" function (c::Ctx)
     sda = pin(c, "sda"; out=true); scl = pin(c, "scl"; out=true)
     (sda < 8 && scl < 8) || error("i2c: sda and scl must be uio pins (open drain)")
-    q, act, err = divider(c, "scl_hz", Float64(param(c, "scl_hz", 100_000)), 7; tol=Float64(param(c, "tolerance_pct", 10.0)))
+    scl_hz = Float64(param(c, "scl_hz", 100_000))
+    q, act, err = divider(c, "scl_hz", scl_hz, 7; tol=Float64(param(c, "tolerance_pct", 10.0)))
+    # Never faster than scl_hz, in any single period: a fractional clkdiv spreads the SCL period over SM ticks that
+    # are a whole number of barrel slots (4 clocks), so one 7-tick period is 4 * floor(7 * clkdiv) clocks at the
+    # shortest (at 50 MHz, 400 kHz: 124 clocks = 403 kHz). Choose clkdiv so that this shortest period is at least
+    # clock_hz / scl_hz; the average rate is then at or just under scl_hz (390.6 kHz at 50 MHz, 400 kHz at 48 MHz).
+    nmin = ceil(Int, c.clock_hz / (4 * scl_hz) - 1e-9)                 # slots per SCL period, at least
+    q = max(q, ceil(nmin / 7 * 256) / 256)
+    act = c.clock_hz / (28 * q); err = 100 * (act - scl_hz) / scl_hz
+    abs(err) > Float64(param(c, "tolerance_pct", 10.0)) &&
+        error("channel '$(c.ch.name)': scl_hz $scl_hz -> $(round(act, sigdigits=6)) ($(round(err, digits=2)) %)")
     t = template("i2c_ctrl.pws"; defines=Dict("SDA" => sda, "SCL" => scl), clkdiv=q, name=c.ch.name * "_i2c")
     Gen(programs=[("i2c", t, nothing)],
         fifo=Dict("tx" => "[15:8] byte, bit0 START, bit1 STOP, bit2 READ, bit3 NACK", "rx" => "ACK bit or read byte"),
         rates=[("scl_hz", param(c, "scl_hz", 100_000), act, err)],
-        notes=["SCL rate is nominal; clock stretching and the synchroniser lengthen the high phase"])
+        notes=["no SCL period is shorter than 1 / scl_hz (the average may be slightly lower); clock stretching and the synchroniser lengthen the high phase"])
 end
 
 # ------------------------------------------------------------------------------------------------------ USB LS

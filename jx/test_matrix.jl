@@ -228,15 +228,15 @@ end
 end
 
 # I2C
-# the standard rates, and 390 kHz / 950 kHz, where even the shortest single SCL period (the fractional divider moves
-# an edge by one clock) stays within the mode's fSCL maximum
+# the standard rates; the compiler chooses the divider so that even the shortest single SCL period (a fractional
+# divider moves an edge by a barrel slot) stays within the requested rate, so fSCL max is checked on every row
 @testset "I2C controller $(mhz(clk)) MHz, $(scl ÷ 1000) kHz" for clk in CLOCKS,
-        (scl, mode) in ((100_000, 100_000), (400_000, 400_000), (390_000, 400_000), (1_000_000, 1_000_000), (950_000, 1_000_000))
+        (scl, mode) in ((100_000, 100_000), (400_000, 400_000), (1_000_000, 1_000_000))
     r = i2c_row(clk, scl; mode=mode)
     rec!("i2c", r)
     @test r["status"] == "pass"
     @test r["tlow_ok"] && r["thigh_ok"]
-    scl != mode && @test r["fscl_ok"]
+    @test r["fscl_ok"]
 end
 
 # ================================================================================================ concurrency
