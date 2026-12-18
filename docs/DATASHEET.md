@@ -97,7 +97,7 @@ to Verilog by JuliaXLS. The same function is the cycle-accurate golden model use
 | Embedded memory | 1 x `RM_IHPSG13_1P_1024x32` single-port SRAM, 4 KB (1024 x 32) |
 | Package | QFN-64, 9 x 9 mm, 0.5 mm pitch, 4.7 x 4.7 mm exposed pad (substrate / ground) [R1, R2]. Delivered on the TT IHP QFN breakout PCB, which plugs into the TT ETR demo board (RP2350) [R2] |
 | Supplies | 1.2 V core, 3.3 V I/O [R3, R5]. The 8x4 competition tiles receive only the 1.2 V supply [R4] |
-| Clock | 42.55 MHz maximum (23.5 ns period), see Section 5.6 |
+| Clock | 50 MHz maximum (20 ns period), see Section 5.6 |
 | Register ID / version | `0x4A585057` ("JXPW") / `0x00040600` |
 
 <a id="sec-rev"></a>
@@ -213,7 +213,7 @@ Not specified. Absolute maximum ratings, ESD ratings and 5 V tolerance of the IH
 | Core supply V<sub>DD,core</sub> | 1.08 | 1.20 | 1.32 | V | 1.2 V nominal [R3]; min / max are the sign-off corners (Section 5.4), not a platform rating. AP2112K-1.2 LDO on the breakout [R2] |
 | I/O supply V<sub>DD,IO</sub> | | 3.3 | | V | Pad ring [R3, R5]. The 8x4 competition tiles receive only the 1.2 V supply; 3.3 V is for the pads [R4] |
 | Sign-off temperature range | -40 | 25 | 125 | °C | Fast, typical and slow corners |
-| f<sub>clk</sub>, system clock | | | 42.55 | MHz | 23.5 ns period; see Section 5.6 |
+| f<sub>clk</sub>, system clock | | | 50 | MHz | 20 ns period; see Section 5.6 |
 | f<sub>clk</sub> for 10BASE-T on the lane | | 40 | | MHz | Half-bit = 2 clocks |
 | f<sub>clk</sub> assumed by the example programs' default dividers | | 50 | | MHz | Above f<sub>clk</sub> max: recompile for the actual clock (the protocol compiler takes `clock_hz`) |
 | f<sub>SCK</sub>, host SPI clock | | | f<sub>clk</sub>/16 | | See Section 5.5 |
@@ -257,9 +257,9 @@ Notes:
 
 | Corner | Supply | Temperature | Setup | Hold |
 |---|---|---|---|---|
-| Slow | 1.08 V | 125 °C | met at 23.5 ns | met |
-| Typical | 1.20 V | 25 °C | met at 23.5 ns | met |
-| Fast | 1.32 V | -40 °C | met at 23.5 ns | met |
+| Slow | 1.08 V | 125 °C | met at 20 ns | met |
+| Typical | 1.20 V | 25 °C | met at 20 ns | met |
+| Fast | 1.32 V | -40 °C | met at 20 ns | met |
 
 | Check | Result |
 |---|---|
@@ -282,16 +282,15 @@ uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing de
 
 ### 5.6 Switching characteristics
 
-<!-- TIMING: update after final sign-off -->
-Signed off at 23.5 ns: post-route STA at all three corners, setup WNS +1.43 ns, hold WNS +0.076 ns, 0 DRC (CI build of
-`ci/clk23p5`). Closure at 22 ns and 20 ns (50 MHz) is in progress.
+Signed off at 20 ns (50 MHz): post-route STA at all three corners, setup WNS +1.32 ns, hold WNS +0.075 ns, 0 hold
+violations, 0 DRC (LibreLane 3.1.0rc1; Tiny Tapeout CI build of `ci/clk20`).
 
 | Parameter | Corner | Min | Typ | Max | Unit |
 |---|---|---|---|---|---|
-| **Clock frequency** f<sub>clk</sub> | Slow (1.08 V, 125 °C) | | | 42.55 | MHz |
-| | Typical (1.20 V, 25 °C) | | | 42.55 | MHz |
-| | Fast (1.32 V, -40 °C) | | | 42.55 | MHz |
-| Clock period t<sub>clk</sub> | all | 23.5 | | | ns |
+| **Clock frequency** f<sub>clk</sub> | Slow (1.08 V, 125 °C) | | | 50 | MHz |
+| | Typical (1.20 V, 25 °C) | | | 50 | MHz |
+| | Fast (1.32 V, -40 °C) | | | 50 | MHz |
+| Clock period t<sub>clk</sub> | all | 20 | | | ns |
 
 The platform clock (demo board RP2350 PWM) has been confirmed at 60 MHz [R9, R10], so the limit on f<sub>clk</sub> is
 the core's signed-off f<sub>clk</sub> max above, not the board.
@@ -1076,7 +1075,7 @@ rise/fall skew) from the receive pair, with 100 Ω termination, to `ui_in[0]`.
 |---|---|
 | Program | `programs/usb_ls_dev.pws`, 1 SM, 251 instructions |
 | Pins | D+ = uio0, D- = uio1; external 1.5 kΩ pull-up on D- to 3.3 V, series resistors |
-| Clock | 48 MHz (`clkdiv 1`, 8 ticks per bit). Note: 48 MHz is above the signed-off f<sub>clk</sub> max of 42.55 MHz |
+| Clock | 48 MHz (`clkdiv 1`, 8 ticks per bit). Within the signed-off f<sub>clk</sub> max of 50 MHz |
 | On the SM | SYNC, NRZI, bit (un)stuffing, EOP, CRC16 check and generation, ACK for good DATA, DATA / NAK reply to IN |
 | Turnaround | about 2.9 bit times for an IN reply (USB: 2 to 7.5) |
 | Host | SCK = f<sub>clk</sub>/8 needed for SETUP + DATA0 (simulated, not measured on silicon) |

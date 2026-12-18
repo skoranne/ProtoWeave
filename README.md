@@ -24,9 +24,9 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 
 ## At a glance
 
-| **4** | **1** | **~96 k** | **42.55 MHz** |
+| **4** | **1** | **~96 k** | **50 MHz** |
 |:---:|:---:|:---:|:---:|
-| protocol state machines running at once | shared 4 KB SRAM for programs, frames, tables, ciphertexts | cells on 1.23 mm² (8x4 tiles) | signed off at all corners, DRC/LVS clean; 50 MHz in progress |
+| protocol state machines running at once | shared 4 KB SRAM for programs, frames, tables, ciphertexts | cells on 1.23 mm² (8x4 tiles) | signed off at all corners, DRC/LVS clean |
 | **12+** | **100 / 100** | **n = 511** | **0** |
 | protocol families with checked examples, UART to USB 1.1 and 10BASE-T | unseen transactions answered after learning I2C, CAN and USB | LWE ciphertext length of the on-chip homomorphic MAC (128-bit security size) | mismatches in 8.8 M clocks of trace replay, RTL against the golden model |
 
@@ -93,7 +93,7 @@ Four protocols on four state machines, pins checked for conflicts, `console` at 
 | | |
 |---|---|
 | **Silicon** | IHP SG13CMOS5L, 8x4 Tiny Tapeout tiles, die 1724.16 x 710.64 µm, one 1024 x 32 SRAM macro, ~96 k cells at 67.6 % utilisation |
-| **Clock** | 42.55 MHz (23.5 ns) signed off at the slow, typical and fast corners, 0 DRC, LVS and antenna clean (full Tiny Tapeout CI). With the timing-restructured RTL, setup closes at 50 MHz (20 ns); hold closure at 50 MHz is in progress |
+| **Clock** | 50 MHz (20 ns) signed off at the slow, typical and fast corners, 0 DRC, LVS and antenna clean (full Tiny Tapeout CI), thanks to an exact restructuring of the two critical logic cones in the Julia source (lane receiver end-of-frame, learned-engine period accumulator); USB full speed's 48 MHz clock is inside the spec |
 | **Power** | about 13 mW typical at 40 MHz (default activity); SRAM enabled only for used accesses; clock gates on 39 % of the flip-flops |
 | **Pins** | 8 bidirectional (per-pin open drain), 7 outputs, 5 inputs, 8 virtual flag pins; host SPI on ui[7:5] / uo[7]; QFN-64 on the Tiny Tapeout IHP breakout ([pinout](docs/datasheet/pinout.svg)) |
 
@@ -334,7 +334,7 @@ BIST.
 | | |
 |---|---|
 | Tiles | 8x4 (1724 x 711 um), IHP SG13CMOS5L, 1 x RM_IHPSG13_1P_1024x32 SRAM |
-| Clock | full chip signed off at 23.5 ns (42.55 MHz) at all corners (Tiny Tapeout CI: gds, precheck, gate-level test); setup closes at 20 ns with the restructured RTL, hold closure at 50 MHz in progress. Constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
+| Clock | full chip signed off at 20 ns (50 MHz) at all corners (Tiny Tapeout CI: gds, precheck, gate-level test). Constraints in [`src/protoweave.sdc`](src/protoweave.sdc) |
 | State machines | 4 (barrel, 12.5 M steps/s each at 50 MHz), each with 256 instructions, 4-word TX/RX FIFOs, X/Y/Z, ISR/OSR, ALU with Z/C flags, CRC-32 |
 | Fast serial lane | full-clock-rate SERDES: NRZ / NRZI / Manchester, bit stuffing, sync word, CRC, end-of-packet states, both-edge input sampling; frame buffers in stopped SMs' program memory. 10BASE-T Ethernet frames at a 40 MHz clock |
 | Coprocessors | linear-HE MAC (LWE mod 2^32: encrypted sums and weighted sums, n up to 511) and a FIX tag=value engine (parse and check, finalize, auto-reply on the lane); see [docs/COPROCESSORS.md](docs/COPROCESSORS.md) |
