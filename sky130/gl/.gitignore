@@ -1,0 +1,10 @@
+gate60*
+vec/
+vec2/
+res_*/
+*.vvp
+hd_timing*.v
+probe*.v
+rtl_top.v
+cvcsim
+*.log
