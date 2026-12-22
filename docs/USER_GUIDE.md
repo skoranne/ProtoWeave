@@ -1418,7 +1418,9 @@ They are written from the standards, not from the programs (`jx/peers_debug.jl`)
 | PS/2 keyboard and mouse | the chip's device port with keyboard firmware against its host port with the PC driver: reset, id, LEDs, typematic rate, an unknown command refused, typing with Shift, keys with the 0xE0 prefix, Pause, repeats of a held key; a mouse with and without the wheel, movement packets with sign and overflow; a resend after a parity error |
 | together | `debug.json` and `debug.md` give the same image; `probe.md`: JTAG with RTCK and reset pins, SWD, an ITM trace and a keyboard at once; `debug.md`: a JTAG scan and an SWD memory access interleaved while the chip's PS/2 device types into its own host port |
 
-Result: 417 of 417 checks pass, also when the model returns garbage from a disabled SRAM (`PW_MEN_X=1`).
+Result: 417 of 417 checks pass, also when the model returns garbage from a disabled SRAM (`PW_MEN_X=1`). Every
+trace of the suite but one (longer than 4 M clocks) was then replayed on the generated Verilog, comparing every
+output on every clock: 83 traces, 31.08 M clocks, 0 mismatches.
 
 ### 5. What is not covered, and why
 
