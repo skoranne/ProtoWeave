@@ -18,3 +18,4 @@ tt/
 formal/lean/.lake/
 formal/yosys/build/
 formal/**/build/
+.claude/
