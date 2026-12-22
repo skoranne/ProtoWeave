@@ -142,6 +142,8 @@ struct Loom
     rlev::Bool         # NRZI previous level
     rones::UInt8
     tstart::UInt16     # latched LTX start word (for SM-started transmits)
+    rend::Bool         # the frame ended in the last clock: `rdone` and `rcrcok` are set in this one, the CRC check
+                       # from the registered `rcrc` (not through this clock's decode and CRC step)
 end
 
 include(joinpath(@__DIR__, "pw_cop.jl"))          # coprocessors: linear HE MAC, FIX engine
@@ -197,7 +199,7 @@ const PW_ID = 0x4A585057               # "JXPW"
 const PW_VERSION = 0x00040700          # 4.7: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
                                        # linear-HE MAC, FIX engine, learned protocol engine, BIST and repair,
                                        # SRAM enable gating; XCHG (OUT that also shifts in), RX FIFO level in
-                                       # the RX read word
+                                       # the RX read word; lane RX done / CRC-good flags one clock after the frame end
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -212,7 +214,7 @@ loom_reset() = Loom(0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 
                     0x00, 0x0000, 0x0000, 0x0000, 0x00000000, 0x00, 0x00000000, false, false, false, 0x00000000,
                     0x00, false, false, false, 0x00, 0x00, false, false,
                     false, false, false, false, false, false, 0x0000, 0x0000, 0x00000000, 0x00000000, 0x00,
-                    0x00000000, false, false, 0x0000, 0x00000000, 0x0000, 0x0000, false, false, 0x00, 0x0000)
+                    0x00000000, false, false, 0x0000, 0x00000000, 0x0000, 0x0000, false, false, 0x00, 0x0000, false)
 top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, 0xffffffff, 0x1f, host_reset(), 0x0000, 0x0000, 0x0000, 0x0000,
                   0x00000000, 0x00,
                   0x00, 0x00000000, loom_reset(), cop_reset(), lpe_reset(), bist_reset(), 0x02)
@@ -734,6 +736,13 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
     rarm = l.rarm; ract = l.ract; rdone = l.rdone; rcrcok = l.rcrcok; rovf = l.rovf; rserr = l.rserr
     raddr = l.raddr; rsh = l.rsh; rw = l.rw; rwn = l.rwn; rq = l.rq; rqv = l.rqv; rfin = l.rfin
     rbits = l.rbits; rcrc = l.rcrc; rones = l.rones
+    # Frame end, second clock: the done flag and the CRC verdict, from registers. (They used to be set in the clock
+    # of the frame end from that clock's CRC step: line decode -> destuffing -> CRC -> 32-bit compare -> flag was the
+    # longest path into any flag, and its endpoint also needed hold padding.)
+    if l.rend
+        rdone = true; rcrcok = l.rcrc == l.crcchk
+    end
+    rend = false
 
     # ---- buffer port: RX write first, then TX prefetch ----
     # Decided from the state at the start of the clock only, so the SRAM address, data and enables come from
@@ -782,7 +791,7 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
         end
     end
     if rarm && ract && (idle_hit || se0)                 # end of frame
-        ract = false; rarm = false; rdone = true; rcrcok = rcrc == l.crcchk; rfin = rwn != 0x00
+        ract = false; rarm = false; rend = true; rfin = rwn != 0x00
         rw = rw >> ((0x20 - rwn) & 0x1f)                 # right-align the partial word for its buffer write
     end
 
@@ -790,7 +799,7 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
               tst, taddr, tbits, tskip, tsh, tshn, tnext, tnv, mrd, tcrcph, tcrc, tcnt, thalf, tbit, tlev, tones,
               tecnt, tp, tn,
               rarm, ract, rdone, rcrcok, rovf, rserr, raddr, l.rlim, rsh, rw, rwn, rq, rqv, rfin, rbits, rcrc,
-              rcnt, ridle, r, rlev, rones, l.tstart)
+              rcnt, ridle, r, rlev, rones, l.tstart, rend)
     return nl, LoomMem(mrd, mwr, maddr, wdata)
 end
 
@@ -813,7 +822,7 @@ end
                 0x01, start & 0x03ff, (nbytes & 0x0fff) << 3, sk, 0x00000000, 0x00, l.tnext, false, false, false,
                 l.crcinit, 0x00, false, false, true, 0x00, 0x00, l.tp, l.tn,
                 l.rarm, l.ract, l.rdone, l.rcrcok, l.rovf, l.rserr, l.raddr, l.rlim, l.rsh, l.rw, l.rwn, l.rq, l.rqv,
-                l.rfin, l.rbits, l.rcrc, l.rcnt, l.ridle, l.rprev, l.rlev, l.rones, start & 0x03ff)
+                l.rfin, l.rbits, l.rcrc, l.rcnt, l.ridle, l.rprev, l.rlev, l.rones, start & 0x03ff, l.rend)
 end
 
 # Arm the receiver: frame data from buffer word `start` up to (not including) `lim`. The sync search register starts
@@ -823,7 +832,7 @@ end
                 l.tst, l.taddr, l.tbits, l.tskip, l.tsh, l.tshn, l.tnext, l.tnv, l.tcap, l.tcrcph, l.tcrc, l.tcnt,
                 l.thalf, l.tbit, l.tlev, l.tones, l.tecnt, l.tp, l.tn,
                 true, false, false, false, false, false, start & 0x03ff, lim & 0x07ff, ~l.sync, 0x00000000, 0x00,
-                0x00000000, false, false, 0x0000, l.rcrc, l.rcnt, l.ridle, l.rprev, l.rlev, 0x00, l.tstart)
+                0x00000000, false, false, 0x0000, l.rcrc, l.rcnt, l.ridle, l.rprev, l.rlev, 0x00, l.tstart, false)
 end
 
 # Host register write (global r = 8..18) and state-machine command (MOV LCMD, v).
@@ -844,7 +853,7 @@ function loom_cmd(l::Loom, hw::Bool, r::UInt8, v::UInt32, sc::Bool, sv::UInt16)
                  n.tcrc, n.tcnt, n.thalf, n.tbit, n.tlev, n.tones, n.tecnt, n.tp, n.tn,
                  abort_r ? false : n.rarm, abort_r ? false : n.ract, n.rdone, n.rcrcok, n.rovf, n.rserr, n.raddr,
                  n.rlim, n.rsh, n.rw, n.rwn, n.rq, n.rqv, n.rfin, n.rbits, n.rcrc, n.rcnt, n.ridle, n.rprev, n.rlev,
-                 n.rones, r == 0x0a ? UInt16((v >> 16) & 0x000003ff) : n.tstart)
+                 n.rones, r == 0x0a ? UInt16((v >> 16) & 0x000003ff) : n.tstart, n.rend)
         if r == 0x0a && bit(v, 31)
             n = loom_tx(n, UInt16((v >> 16) & 0x000003ff), UInt16(v & 0x00000fff))
         elseif r == 0x0b && bit(v, 31)
