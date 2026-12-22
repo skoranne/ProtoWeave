@@ -69,7 +69,7 @@ end
 
 @testset "version register" begin
     sim = PWSim(); run!(sim, 8)
-    @test hread!(sim, 0x487)[1] == 0x00040700 && hread!(sim, G_ID)[1] == 0x4A585057
+    @test hread!(sim, 0x487)[1] == PW_VERSION && hread!(sim, G_ID)[1] == 0x4A585057
 end
 
 @testset "XCHG: the pins are sampled as they were before the step's own write" begin

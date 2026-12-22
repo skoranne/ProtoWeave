@@ -24,25 +24,51 @@ mutable struct PWSim
     sa0::Dict{Int,UInt32}           # SRAM fault model (BIST tests): word -> bits stuck at 0 / at 1
     sa1::Dict{Int,UInt32}
     post::Any                       # nothing, or f(::Top) -> Top applied after every clock (logic fault injection)
+    # time and the ring oscillator of project.v (radio mode; docs/RADIO.md)
+    t::Float64                      # time of the next rising clock edge, ns
+    tclk::Float64                   # clock period, ns
+    ro_speed::Float64               # delay of this chip's cells relative to typical (process, voltage, temperature)
+    ro_t0::Float64                  # when the oscillator was last switched on
+    tedge::Float64                  # time of the last clock edge, and what held before it (a partner chip looks
+    sprev::Top                      #   half a clock back)
+    ro_t0prev::Float64
+    partner::Any                    # nothing, or another PWSim kept in step with this one (two chips, two clocks)
 end
 
 function PWSim()
     PWSim(top_reset(), zeros(UInt32, 1024), 0x00000000, 0x80, 0x1f, 0x00, 0x00, 0xff, 0,
           Any[], 0, nothing, get(ENV, "PW_RECORD", "") == "" ? nothing : (push!(ALL_TRACES, Tuple{TopIn,TopOut}[]); ALL_TRACES[end]),
-          0xff, 0x0000, 0x0000, Dict{Int,UInt32}(), Dict{Int,UInt32}(), nothing)
+          0xff, 0x0000, 0x0000, Dict{Int,UInt32}(), Dict{Int,UInt32}(), nothing,
+          0.0, 20.0, 1.0, 0.0, -20.0, top_reset(), 0.0, nothing)
 end
 const MEN_X = Ref(get(ENV, "PW_MEN_X", "") == "1")
 const ALL_TRACES = Vector{Vector{Tuple{TopIn,TopOut}}}()
 const REC_MAX = Ref(parse(Int, get(ENV, "PW_RECORD_MAX", "1500000")))
 const DROPPED = Ref(0)
 
-# Pad outputs (a function of the state only)
+# Pad outputs (a function of the state, and of the ring oscillator on the radio's pads; the oscillator idles high)
 pads(s::Top) = pad_out(s)
+
+# Ring oscillator model: half period = (RO_BASE + RO_UNIT * TUNE) * ro_speed ns (the fixed part of the ring, and one
+# delay cell per unit of TUNE). The two constants are the typical corner of the routed layout (cell and wire delays
+# of the post-layout SDF, tools/timing/ro_freq.jl); ro_speed is 0.68 at the fast corner and 1.60 at the slow one. It idles high, falls one half
+# period after it is switched on, and then changes level every half period.
+const RO_BASE = 12.9
+const RO_UNIT = 0.394
+ro_half(sim::PWSim, tune::Integer) = (RO_BASE + RO_UNIT * tune) * sim.ro_speed
+"State of the chip, and the start time of its oscillator, that held at time `t` (not before the edge before last)."
+at_time(sim::PWSim, t::Float64) = t >= sim.tedge ? (sim.s, sim.ro_t0) : (sim.sprev, sim.ro_t0prev)
+function ro_phase(sim::PWSim, t::Float64)               # in half periods since it was switched on; -1.0: off
+    s, t0 = at_time(sim, t)
+    return s.radio.run ? (t - t0) / ro_half(sim, s.radio.tune) : -1.0
+end
+ro_at(sim::PWSim, t::Float64) = (p = ro_phase(sim, t); p < 0 || iseven(floor(Int, p)))
+pads(sim::PWSim) = pad_out(sim.s, ro_at(sim, sim.t))
 
 uo(sim::PWSim) = pads(sim.s)[1]
 
 function resolve!(sim::PWSim)
-    _, o, oe = pads(sim.s)
+    _, o, oe = pads(sim)
     # wired: a line is low if anyone drives it low; DUT push-pull high vs peer low is contention
     dut_low = oe & ~o
     dut_high = oe & o
@@ -52,6 +78,12 @@ function resolve!(sim::PWSim)
 end
 
 function cycle!(sim::PWSim)
+    p = sim.partner
+    if p !== nothing                            # the partner chip has made every clock edge before this one
+        while p.t < sim.t
+            cycle!(p)
+        end
+    end
     resolve!(sim)
     sim.emask = 0x0000
     for p in sim.peers
@@ -60,7 +92,8 @@ function cycle!(sim::PWSim)
     line = resolve!(sim)
     ui = (sim.ui & 0xe0) | (sim.peer_ui & 0x1f)
     now = (UInt16(ui) << 8) | UInt16(line)
-    inp = TopIn(ui, line, sim.dout, (now & ~sim.emask) | (sim.eval & sim.emask))
+    inp = TopIn(ui, line, sim.dout, (now & ~sim.emask) | (sim.eval & sim.emask), ro_at(sim, sim.t),
+                ro_at(sim, sim.t - sim.tclk / 2))
     ns, o = pw_step(sim.s, inp)
     if sim.rec !== nothing                          # traces longer than PW_RECORD_MAX clocks are dropped (too long
         push!(sim.rec, (inp, o))                    # for the Verilog replay; the nominal-timing link-pulse tests)
@@ -76,8 +109,11 @@ function cycle!(sim::PWSim)
         w = Int(o.maddr & 0x03ff)
         sim.dout = (sim.mem[w + 1] & ~get(sim.sa0, w, 0x00000000)) | get(sim.sa1, w, 0x00000000)
     end
+    sim.sprev = sim.s; sim.ro_t0prev = sim.ro_t0; sim.tedge = sim.t
+    ns.radio.run && !sim.s.radio.run && (sim.ro_t0 = sim.t)
     sim.s = sim.post === nothing ? ns : sim.post(ns)
     sim.cyc += 1
+    sim.t += sim.tclk
     return o
 end
 

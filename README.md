@@ -414,6 +414,8 @@ BIST.
 - [docs/LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md): the learned protocol engine: show the chip a device
   answering a master, and it learns to answer in its place (I2C, CAN, USB low speed in the model; USB low speed on
   the chip's pins in the core test).
+- [docs/RADIO.md](docs/RADIO.md): radio mode (branch `radio/ro-link`, silicon 4.8, not in the submission): two chips
+  exchange data through an on/off-keyed carrier from a ring oscillator; what is practical, registers, tuning, tests.
 - [docs/DFT.md](docs/DFT.md): built-in self-test and repair: March C- memory BIST, logic-BIST signatures, SRAM
   quarter remap and state-machine fencing.
 - [docs/POWER.md](docs/POWER.md): power: SRAM enable gating (measured SRAM duty per workload) and synthesis clock

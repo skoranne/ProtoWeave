@@ -13,16 +13,16 @@ outdir = length(ARGS) > 0 ? abspath(ARGS[1]) : joinpath(@__DIR__, "equiv")
 mkpath(outdir)
 rtl = abspath(joinpath(@__DIR__, "..", "src", "pw_core.v"))
 cp(rtl, joinpath(outdir, "pw_core.v"); force=true)
-ins = ["ui" => 8, "uio" => 8, "m" => 32, "ein" => 16]
+ins = ["ui" => 8, "uio" => 8, "m" => 32, "ein" => 16, "ro" => 1, "roe" => 1]
 outs = ["uo" => 8, "uio_out" => 8, "uio_oe" => 8, "mwe" => 1, "maddr" => 16,
-        "mdin" => 32, "men" => 1]
+        "mdin" => 32, "men" => 1, "ro_en" => 1, "ro_tune" => 8]
 names = String[]
 total = 0
 for (k, tr) in enumerate(ALL_TRACES)
     isempty(tr) && continue
-    stim = [Dict(:ui => i.ui, :uio => i.uio, :m => i.m, :ein => i.ein) for (i, _) in tr]
+    stim = [Dict(:ui => i.ui, :uio => i.uio, :m => i.m, :ein => i.ein, :ro => UInt8(i.ro), :roe => UInt8(i.roe)) for (i, _) in tr]
     expd = [Dict(:uo => o.uo, :uio_out => o.uio_out, :uio_oe => o.uio_oe, :mwe => UInt8(o.mwe), :maddr => o.maddr,
-                 :mdin => o.mdin, :men => UInt8(o.men)) for (_, o) in tr]
+                 :mdin => o.mdin, :men => UInt8(o.men), :ro_en => UInt8(o.ro_en), :ro_tune => o.ro_tune) for (_, o) in tr]
     nm = "tb_eq$(k)"
     MX.write_vector_testbench(outdir, "pw_core", ins, outs, stim, expd; tb_name=nm)
     push!(names, nm); global total += length(tr)

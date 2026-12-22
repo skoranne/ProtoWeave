@@ -30,6 +30,16 @@ set_input_delay [expr {0.25 * $period}] -clock clk [get_ports {rst_n ena}]
 # outputs: 30 % of the period is left to the chip-level output path
 set_output_delay [expr {0.30 * $period}] -clock clk [get_ports {uo_out[*] uio_out[*] uio_oe[*]}]
 
+# Radio mode: the ring oscillator (instance osc, src/pw_ro.v) is a loop of cells on purpose and is not synchronous to
+# clk. Nothing is timed through its output: not the path from its enable round the ring, not the carrier's way to the
+# pads, not its sampling flip-flops (the first stages of synchronisers).
+set ro_out [get_pins -quiet {osc.obuf/X}]
+if {[llength $ro_out] > 0} {
+    set_false_path -through $ro_out
+} else {
+    puts "protoweave.sdc: ring oscillator output pin osc.obuf/X not found"
+}
+
 set_driving_cell -lib_cell sg13cmos5l_buf_4 -pin X [all_inputs]
 set_load 0.006 [all_outputs]
 set_max_fanout $::env(MAX_FANOUT_CONSTRAINT) [current_design]

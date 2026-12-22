@@ -116,6 +116,7 @@ SPI mode 0, MSB first, SCK <= clk/16, CS_n low for the whole frame. Word address
 | `0x480 + r` | global registers (r = 0-7), fast lane (r = 8-18), HE MAC (r = 19-21), FIX engine (r = 22-31) |
 | `0x4A0 + r` | learned protocol engine (r = 0-11) |
 | `0x4B0 + r` | built-in self-test and repair (r = 0-9, [DFT.md](DFT.md)) |
+| `0x4C0 + r` | radio mode (r = 0-5, silicon 4.8, [RADIO.md](RADIO.md)) |
 
 SM registers:
 

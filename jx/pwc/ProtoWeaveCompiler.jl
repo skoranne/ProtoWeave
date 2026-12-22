@@ -363,5 +363,6 @@ include("host_serial2.jl")
 include("protocols_targets.jl")
 include("protocols_debug.jl")
 include("host_debug.jl")
+include("protocols_radio.jl")
 
 end # module
