@@ -4,7 +4,10 @@
 #   cell placement -> CTS -> routing -> DRC / LVS / STA, all in Julia (PhysicalImplementation).
 #
 #   julia -t auto --project=<JuliaXLS> sky130/run_sky130.jl [period_ns] [out_dir]
-# Env: SKY_UTIL_BASIS (final | netlist), SKY_ROUTE_FB=N (rounds of route-driven placement: the router's global route steers legalization and detailed
+# sky130/run_flow.sh wraps this for a from-scratch, logged run (SRAM regenerated, GDS + OASIS written, summary printed).
+# Env: SKY_SRAM_DIR (sky130/sram: where the SRAM macro views are written), SKY_SRAM_REGEN=1 (run the SRAM compiler even
+#      if the views exist, bypassing its store), SKY_STREAM (oas,gds: layout formats of the final DEF; empty: none),
+#      SKY_UTIL_BASIS (final | netlist), SKY_ROUTE_FB=N (rounds of route-driven placement: the router's global route steers legalization and detailed
 #      placement, route_feedback.jl), SKY_UTIL (0.60), SKY_SYNTH (auto: native + LSyn, Yosys fallback | native | yosys), any BLOCK_* knob of
 #      examples/physical/run_block_flow.jl that maps to BlockFlowConfig below.
 using JuliaXLS
@@ -13,14 +16,20 @@ using Printf
 
 const HERE = @__DIR__
 const JXLS = dirname(dirname(pathof(JuliaXLS)))
-const SRAM = joinpath(HERE, "sram")
+const SRAM = abspath(get(ENV, "SKY_SRAM_DIR", joinpath(HERE, "sram")))
 const MACRO = "jx_sram_1024x32"
 
+# 1024 x 32, single port, one write-mask bit (OpenRAM-style ports). SKY_SRAM_REGEN=1 runs the compiler itself
+# (cache = false) instead of taking existing views or the compiler's store.
 function sram!()
-    isfile(joinpath(SRAM, MACRO * ".lef")) && return
+    regen = get(ENV, "SKY_SRAM_REGEN", "0") == "1"
+    isfile(joinpath(SRAM, MACRO * ".lef")) && !regen && return
     include(joinpath(JXLS, "src", "sram", "Sky130SRAMCompiler.jl"))
     C = Base.invokelatest(getfield, Main, :Sky130SRAMCompiler)
-    a = Base.invokelatest(C.compile_sram, Base.invokelatest(C.SRAMSpec, MACRO, 32, 1024, 32, :sp), SRAM)
+    sym(name) = Base.invokelatest(getfield, C, name)        # the module was loaded after this function was compiled
+    t = @elapsed a = Base.invokelatest(sym(:compile_sram), Base.invokelatest(sym(:SRAMSpec), MACRO, 32, 1024, 32, :sp),
+                                       SRAM; cache = !regen)
+    @printf("SRAM %s (%s, %.1f s) -> %s\n", MACRO, regen ? "generated" : "generated or from the store", t, SRAM)
     println("SRAM ", MACRO, ": ", a)
 end
 
@@ -57,6 +66,10 @@ function main(args)
     # SKY_UTIL_BASIS=final (default: target_util of every cell placed before
     # routing: HFNS / CTS buffers, taps, diodes, decaps); the 60 % netlist-basis runs routed at 71-77 % real density
     hasfield(BlockFlowConfig, :util_basis) && (rfb = merge(rfb, (; util_basis = Symbol(get(ENV, "SKY_UTIL_BASIS", "final")))))
+    # layout of the final DEF: std cells from the tech GDS, the SRAM from the compiler's GDS
+    fmts = String[String(f) for f in split(get(ENV, "SKY_STREAM", "oas,gds"), ','; keepempty = false)]
+    hasfield(BlockFlowConfig, :stream_formats) &&
+        (rfb = merge(rfb, (; stream_formats = fmts, stream_cell_gds = [joinpath(SRAM, MACRO * ".gds")])))
     cfg = BlockFlowConfig(; out_dir = out, top = top, clock_period_ns = period, clock_ports = ["clk"],
                           extra_lefs = [joinpath(SRAM, MACRO * ".lef")],
                           target_util = parse(Float64, get(ENV, "SKY_UTIL", "0.60")),
