@@ -1424,8 +1424,11 @@ Result: 417 of 417 checks pass, also when the model returns garbage from a disab
 
 Everything in this list needs something the chip does not have. Nothing here is left out for lack of a program.
 
-- **JTAG and SWD above clock / 16.** A shift step needs `out`, `in` and a `jmp`, and an SM steps once every 4
-  clocks: 3.125 MHz at 50 MHz. Faster needs a state machine that steps every clock.
+- **JTAG, SWD and SPI above clock / 8.** A bit needs two steps, one for each clock phase, and an SM steps once
+  every 4 clocks: 6.25 MHz at 50 MHz. `swd_ctrl` reaches that on version 4.6 with `fast=true` (its loops were two
+  instructions already). `jtag_ctrl` and `spi_ctrl` need output and input in the same step, which is the XCHG
+  instruction of version 4.7 ([section 8](#8-version-47-what-a-small-change-in-the-silicon-buys)); on 4.6 they
+  stop at clock / 16 and clock / 32. Faster than clock / 8 needs a state machine that steps every clock.
 - **Continuous SWO at the top line rate.** The RX FIFO is four words and the host reads it over SPI. With the host
   clock at clock / 16, a stream at 460800 baud (46 k bytes/s) is received whole and 781250 baud back to back loses
   bytes. The host port also runs at clock / 8, and in the model that carries 781250 baud (78 k bytes/s) whole;
@@ -1433,7 +1436,7 @@ Everything in this list needs something the chip does not have. Nothing here is 
   1.5625 Mbaud back to back (156 k bytes/s) needs a deeper FIFO or a faster host port: new silicon. Faster lines
   work today when the bytes come in bursts of up to four (the tests pace 1.5625 Mbaud at 17 k bytes/s). Bytes are
   dropped whole, so the packets after a gap decode again.
-- **Adaptive clocking above 0.4 x clock / 16.** The timeout costs four steps per bit: 1.25 MHz at 50 MHz.
+- **Adaptive clocking above clock / 40.** With the timeout a bit is ten steps: 1.25 MHz at 50 MHz.
 - **Typematic repeat without the host.** The repeat timer is in the firmware (`ps2_kbd_tick!`); the chip sends
   what the host queues.
 - **Electrical levels.** The pads are 3.3 V. A 5 V PS/2 device or a 1.8 V debug port needs level shifters, and
@@ -1541,3 +1544,27 @@ bug in a peer, the rest were the test. Each is a point about the protocols or th
     pin holds the target in reset while the chip is configured. The chain model counts that reset. SRST belongs on
     a uio pin, which is an input until then.
 11. **`const` inside a `@testset`,** again (Parts III and IV).
+
+### 8. Version 4.7: what a small change in the silicon buys
+
+Everything above runs on version 4.6. Version 4.7 is the same core with two additions and one fix, chosen from
+what this part ran into:
+
+| change | where | why |
+|---|---|---|
+| `xchg dst, n`: an `out` that also shifts n bits in from the pins, in the same step ([ISA](ISA.md#xchg-version-47)) | one flag bit of `out`, no new registers | JTAG and SPI move a bit each way per clock. With `out` and `in` as separate steps a bit is three instructions; with `xchg` it is two, and the input is sampled at the end of the bit, where the target's output has had a whole period |
+| The RX read word carries the FIFO level in bits [18:16] | host read multiplexer | the host drains a FIFO with one streaming transfer and stops at level 0, instead of asking for the level and then reading |
+| Reset synchroniser | `src/project.v`, two flip-flops | `rst_n` comes from the board, not from the clock. Released through two flip-flops, every register leaves reset in the same clock |
+
+`fast=true` selects the two-step loops:
+
+| family | 4.6 | 4.7 with `fast=true` |
+|---|---|---|
+| `jtag_ctrl` | TCK clock / 16 = 3.125 MHz | clock / 8 = 6.25 MHz; TDO delays 0 / 2 / 5 clocks pass, 6 fails (the same bound as before, at twice the rate) |
+| `spi_ctrl` | SCK clock / 32 = 1.5625 MHz | clock / 8 = 6.25 MHz, modes 0-3, 5 to 16 bits, both bit orders |
+| `swd_ctrl` | SWCLK clock / 16, or clock / 8 with `fast=true` | the same (it needs no XCHG) |
+
+Tests: `jx/test_v47.jl` (160 checks) for the instruction, the level field and the fast loops; every other suite
+passes unchanged apart from three checks of the version register. A program without `xchg` assembles to the same
+words on both versions, so 4.6 images run on 4.7.
+
