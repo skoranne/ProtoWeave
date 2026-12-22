@@ -127,6 +127,11 @@ execute datapath, docs/ARCHITECTURE.md); the compiler does that arithmetic.
 | `onewire` | 1 | bus (uio, open drain) | tick_hz, overdrive | 1-Wire master, AN126 standard + overdrive timing per command: reset / presence, 1-8 slots per FIFO word; CRC-8 and SEARCH ROM on the host |
 | `spi_target` | 1 | sck, mosi, cs (inputs), miso (uio: released while CS is inactive) | mode 0-3, bits 2-16, bit_order, cs_active, fill | SPI peripheral, full duplex at clkdiv 1; SCK up to clock/24 (2.08 MHz at 50 MHz, each half >= 12 clocks); MISO word preloaded, driven within 10 clocks of CS ([user guide, Part IV](USER_GUIDE.md#part-iv-with-the-protocol-compiler-spi-and-i2c-targets)) |
 | `i2c_target` | 1 | sda, scl (uio, open drain) | address, scl_hz (100k / 400k), requests | I2C peripheral (programs/i2c_target.pws): START / Sr / STOP, 7-bit address ACK, write to RX, read from TX until NACK, clock stretching on a full RX / empty TX FIFO; UM10204 timing checked by tick counting (Part IV) |
+| `jtag_ctrl` | 1 | tck, tms, tdi (outputs), tdo (input); optional trst, srst (outputs), rtck (input) | tck_hz (up to clock/16), rtck_timeout_us | JTAG controller (IEEE 1149.1): TMS vectors, 1-16 bit shifts with TDO capture, reset pin levels; with rtck every TCK edge waits for the target (adaptive clocking) and a timeout halts the SM; TAP navigation, chain discovery and SVF on the host (`PWC.JtagHost`, `PWC.SvfPlayer`) ([user guide, Part V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2)) |
+| `swd_ctrl` | 1 | swclk (output), swdio (uio) | swclk_hz (up to clock/16), idle_cycles, turnaround 1-4 | ARM SWD controller (ADIv5): a whole transaction per FIFO word (request, turnaround, ACK, data, parity made and checked on the chip); bit 9 of the word runs the data phase whatever the ACK (TARGETSEL for multi-drop, overrun detection); raw sequences for line reset, JTAG-to-SWD and dormant wake-up; DP / AP protocol on the host (`PWC.SwdHost`) (Part V) |
+| `swo_rx` | 1 | swo (input) | baud (up to clock/32) | ARM SWO trace pin, asynchronous encoding: 16 ticks per bit up to clock/64, 8 above; one byte per RX word, whole bytes dropped on overflow; ITM / DWT packets decoded on the host (`PWC.itm_decode`) (Part V) |
+| `ps2_host` | 1 | clk, data (uio, open drain) | | PS/2 host port: frames checked on the chip (start, odd parity, stop, timeouts), a full RX FIFO inhibits the device, commands with request-to-send and acknowledge check (Part V) |
+| `ps2_device` | 1 | clk, data (uio, open drain) | clock_hz (10k-16.7k) | PS/2 keyboard / mouse side: makes the clock, sends bytes, gives way and resends when the host inhibits, clocks commands in and acknowledges them (Part V) |
 
 ### USB, I2C, Ethernet
 
@@ -171,6 +176,41 @@ Software-only families added after the silicon was frozen (`jx/pwc/protocols_ser
 `tools/pwserial2.py`, examples `serial2.json` / `serial2.md` / `lin_midi.md`, tests `jx/test_serial2.jl`). The
 worked example of how they were written, with the tick counting, peers, measured timing and what is not covered, is
 [user guide, Part II](USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire).
+
+### JTAG, SWD, SWO, PS/2
+
+Software-only families added after the silicon was frozen (`jx/pwc/protocols_debug.jl`, host layers in `host_debug.jl` and
+`tools/pwdebug.py`, examples `debug.json` / `debug.md` / `probe.md` / `chain.svf`, tests `jx/test_debug.jl`).
+`examples/protocols/probe.md` is a complete debug probe and a keyboard port on the four state machines:
+
+```text
+| name  | protocol  | sm | pins                                                        | params      |
+|-------|-----------|----|-------------------------------------------------------------|-------------|
+| jtag  | jtag_ctrl | 0  | tck=uo0 tms=uo1 tdi=uo2 tdo=ui0 trst=uo4 srst=uio7 rtck=ui1 | tck_hz=1M   |
+| swd   | swd_ctrl  | 1  | swclk=uo3 swdio=uio6                                        | swclk_hz=1M |
+| trace | swo_rx    | 2  | swo=ui2                                                     | baud=115200 |
+| kbd   | ps2_host  | 3  | clk=uio2 data=uio3                                          |             |
+```
+
+Options are pins and parameters of the row. Leaving `rtck` out gives the fixed-rate program, `turnaround=2` a
+program with one more clock in each turnaround, and so on: the generator writes the program for that row and the
+chip is the same. The host side is a session object over the FIFOs:
+
+```julia
+jtag = JtagHost(io)                        # io(tx_words, nrx) -> rx_words: the SM's TX / RX FIFOs
+jtag_pins!(jtag; trst=true); jtag_pins!(jtag)       # pulse TRST
+jtag_chain!(jtag)                          # IDCODEs on the scan chain, nearest TDO first
+jtag_ir!(jtag, 0b0010, 4); jtag_dr!(jtag, 0xbeef, 16)
+svf_run!(SvfPlayer(jtag), read("design.svf", String))   # returns the number of TDO mismatches
+swd = SwdHost(io2)
+swd_connect!(swd)                          # JTAG-to-SWD, line reset, DPIDR (dormant=true, targetsel=id: see Part V)
+swd_powerup!(swd); swd_mem_read!(swd, 0xe000ed00)   # a Cortex-M CPUID through the MEM-AP
+packets, rest = itm_decode(trace_bytes); print(itm_text(packets))     # printf through ITM port 0
+kbd = Ps2HostDriver(push, pop); ps2_kbd_init!(kbd)                    # reset, id, LEDs, enable
+```
+
+How they were written, what each feature cost the chip, the timing bounds and what is not covered:
+[user guide, Part V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2).
 
 ### NoC links
 

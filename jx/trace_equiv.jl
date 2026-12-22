@@ -2,10 +2,12 @@
 # generated Verilog and compare every output on every clock (MealyXLS vector test bench, Icarus Verilog).
 #   julia --project=<JuliaXLS> jx/trace_equiv.jl [outdir] [netlist.v ...]
 # With extra Verilog files (a gate-level netlist + cell models) the same vectors check the netlist instead.
+# PW_TESTS=<test script> replays the traces of another golden-model test file (default: test_protocols.jl), e.g.
+#   PW_TESTS=jx/test_debug.jl PW_RECORD_MAX=3000000 julia --project=<JuliaXLS> jx/trace_equiv.jl <outdir>
 using JuliaXLS
 const MX = JuliaXLS.MealyXLS
 ENV["PW_RECORD"] = "1"
-include(joinpath(@__DIR__, "test_protocols.jl"))          # runs the tests; PWSim records when PW_RECORD is set
+include(abspath(get(ENV, "PW_TESTS", joinpath(@__DIR__, "test_protocols.jl"))))   # runs the tests; PWSim records when PW_RECORD is set
 
 outdir = length(ARGS) > 0 ? abspath(ARGS[1]) : joinpath(@__DIR__, "equiv")
 mkpath(outdir)

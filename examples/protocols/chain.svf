@@ -1,0 +1,25 @@
+! SVF for the three-TAP chain of jx/test_debug.jl: TDI -> A (IR 4) -> B (IR 5, no IDCODE) -> C (IR 8) -> TDO.
+! The middle TAP is addressed with header and trailer bits for its neighbours (in BYPASS), as a boundary-scan
+! tool writes it. The header is the part nearest TDO.
+TRST OFF;
+ENDIR IDLE;
+ENDDR IDLE;
+FREQUENCY 1.0E6 HZ;
+STATE RESET;
+STATE IDLE;
+! after reset: C and A select IDCODE, B selects BYPASS (one 0 bit)
+SDR 65 TDI (0) TDO (0974008EE16400FDD) MASK (1FFFFFFFFFFFFFFFF);
+HIR 8 TDI (FF);
+TIR 4 TDI (F);
+HDR 1 TDI (0);
+TDR 1 TDI (0);
+! instruction 2 of B: its data register; Capture-IR must give 00001
+SIR 5 TDI (02) TDO (01) MASK (1F);
+SDR 16 TDI (C3D2) TDO (5AA5) MASK (FFFF);
+RUNTEST IDLE 100 TCK;
+SDR 16 TDI (0000) TDO (C3D2);
+! pause in the middle of nothing: the end state of a scan can be a Pause state
+ENDDR DRPAUSE;
+SDR 16 TDI (1234) TDO (0000) MASK (FFFF);
+ENDDR IDLE;
+SDR 16 TDI (0000) TDO (1234);

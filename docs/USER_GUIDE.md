@@ -20,6 +20,8 @@ set is in [ISA.md](ISA.md) and the register map and host protocol are in [ARCHIT
 >
 > - [Part II. With the protocol compiler: LIN, DMX512, MIDI, 1-Wire](#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire)
 > - [Part III. With the protocol compiler: ITCH/MoldUDP64 and OUCH/SoupBinTCP](#part-iii-with-the-protocol-compiler-itchmoldudp64-and-ouchsoupbintcp)
+> - [Part IV. With the protocol compiler: SPI and I2C targets](#part-iv-with-the-protocol-compiler-spi-and-i2c-targets)
+> - [Part V. With the protocol compiler: JTAG, SWD and PS/2](#part-v-with-the-protocol-compiler-jtag-swd-and-ps2)
 
 A protocol consists of four things:
 
@@ -620,7 +622,8 @@ The compiler rejects a clock that does not fit with an error naming the channel,
 - **1-Wire.**
   - No strong pull-up for parasite-powered devices (a push-pull high during conversion).
   - The overdrive slave model is generic: the DS18B20 itself has no overdrive.
-- **SWD and PS/2** were not attempted.
+- **JTAG, SWD and PS/2** were not part of this step. They were added later as their own families
+  ([Part V](#part-v-with-the-protocol-compiler-jtag-swd-and-ps2)).
 
 ### 7. Checklist, as applied
 
@@ -1267,3 +1270,274 @@ designed around before the first run.
 8. **START / STOP versus a data change with tHD;DAT = 0.** An SDA change seen in the same poll round as the SCL
    fall would look like a START. The check one step later, in the I2C program, is what keeps 0 hold times legal. The
    tests run both tHD;DAT = 0 and 15 clocks.
+
+# Part V. With the protocol compiler: JTAG, SWD and PS/2
+
+The contest brief names JTAG, SWD and PS/2 beside UART, SPI and I2C. This part adds them in software only: five
+protocol-compiler families, their host layers, peers written from the standards, and tests. The silicon did not
+change. [Section 6](#6-how-the-frozen-chip-took-these-on) shows, feature by feature, what it took.
+
+| family | protocol | SMs | program (generated) |
+|---|---|---|---|
+| JTAG controller (IEEE 1149.1), reset pins, adaptive clocking | `jtag_ctrl` | 1 | 35 instructions (55 with TRST, SRST and RTCK) |
+| SWD controller (ARM ADIv5 SW-DP), multi-drop, overrun detection | `swd_ctrl` | 1 | 73 instructions (97 with a 4-period turnaround) |
+| SWO trace receiver (asynchronous encoding) | `swo_rx` | 1 | 12 instructions |
+| PS/2 host port (the PC side) | `ps2_host` | 1 | 85 instructions |
+| PS/2 device (keyboard / mouse side) | `ps2_device` | 1 | 55 instructions |
+
+Files:
+
+- `jx/pwc/protocols_debug.jl`: the five generators.
+- `jx/pwc/host_debug.jl` and `tools/pwdebug.py`: the host layers, in Julia and Python. TAP navigation, chain
+  discovery and an SVF player (Julia only); ADIv5 register and memory access, TARGETSEL, dormant wake-up; the ITM
+  packet decoder; PS/2 scan codes, mouse packets, keyboard and mouse firmware, and the PC-side driver. The two
+  languages give the same words on nine cross-check vectors.
+- `jx/peers_debug.jl`: the peers.
+- `jx/test_debug.jl`: the tests.
+- `examples/protocols/debug.{md,json}`, `probe.md`, `chain.svf`: example specs and an SVF file.
+
+```text
+clock_hz = 50M
+| name  | protocol  | sm | pins                                                        | params      |
+|-------|-----------|----|-------------------------------------------------------------|-------------|
+| jtag  | jtag_ctrl | 0  | tck=uo0 tms=uo1 tdi=uo2 tdo=ui0 trst=uo4 srst=uio7 rtck=ui1 | tck_hz=1M   |
+| swd   | swd_ctrl  | 1  | swclk=uo3 swdio=uio6                                        | swclk_hz=1M |
+| trace | swo_rx    | 2  | swo=ui2                                                     | baud=115200 |
+| kbd   | ps2_host  | 3  | clk=uio2 data=uio3                                          |             |
+```
+
+This is `examples/protocols/probe.md`: a complete debug probe and a keyboard port on the four state machines.
+`debug.md` has `ps2_device` in place of the trace pin, wired to the host port of the same chip.
+
+### 1. Split the work
+
+| | on the chip | on the host |
+|---|---|---|
+| JTAG | TCK, TMS, TDI with exact setup and hold; TDO sampling; 1-16 bits per sequence; TRST and SRST levels; waiting for RTCK on every edge | TAP navigation, which register is scanned, chain discovery, reset pulse lengths, SVF (`PWC.JtagHost`, `PWC.SvfPlayer`) |
+| SWD | the whole transaction: request, turnaround of 1-4 periods, ACK, the data phase the ACK allows (or always, for TARGETSEL and overrun detection), both parities, idle cycles | which register, WAIT retries, the DP / AP register protocol, target selection, dormant wake-up (`PWC.SwdHost`) |
+| SWO | start-edge detection, centre sampling at 16 or 8 ticks per bit, stop-bit check, dropping whole bytes on overflow | ITM / DWT packet decoding (`PWC.itm_decode`) |
+| PS/2 host | framing, start / parity / stop checks, timeouts, inhibit on a full FIFO, request-to-send, acknowledge check | scan code decoding, the command dialogue, resend (`PWC.Ps2HostDriver`) |
+| PS/2 device | the clock, framing, parity, bus-idle check, abort and resend on inhibit, command reception and acknowledge | scan codes, mouse packets, the replies, typematic repeat (`PWC.Ps2Keyboard`, `PWC.Ps2Mouse`) |
+
+Two choices are worth a note:
+
+- **JTAG is a sequence primitive, not a TAP state machine.** A header word gives the bit count, the kind (shift,
+  TMS vector, reset pins), a level and whether TDO is captured; a data word gives the bits. That is the primitive
+  a CMSIS-DAP probe has, so any JTAG layer can sit on it. The chip never needs to know where the TAP is.
+- **SWD is a transaction, not a sequence.** The ACK decides what follows within one clock period, which is too
+  fast for a host round trip. The program reads the three ACK bits and branches: read the data and check its
+  parity, write the data with a parity it computes, or skip the data phase.
+
+### 2. Timing, by counting ticks
+
+An SM tick is 4 x clkdiv clocks. A step at clock t changes a pad from t + 1, and an input edge is visible two
+clocks after it happens.
+
+**JTAG shift.** `out pins, 1 side 0 [1]` / `in pins, 1 side 1` / `jmp x--, sb side 1`: TCK is low for 2 ticks and
+high for 2. TDI changes at the falling edge, so it has 2 ticks of setup and 2 of hold. `in pins` runs in the step
+that raises TCK, so it reads TDO as it was before the edge. TDO must be valid 8 x clkdiv - 3 clocks after TCK
+falls: 5 clocks (100 ns) at the maximum rate, clock / 16 = 3.125 MHz. The tests run a peer with a TDO delay of 5
+clocks (passes) and 6 (fails).
+
+**JTAG with RTCK.** The two delays become waits: `wait 0 gpio RTCK timeout` before the rising edge and
+`wait 1 gpio RTCK timeout` after it. TCK then runs as fast as the target returns it and never faster. A bit takes
+10 ticks at least, so the ceiling is 0.4 x tck_hz. Measured with tck_hz = 1 MHz:
+
+| target clock (it synchronises TCK through two flip-flops) | TCK the chip reaches |
+|---|---|
+| 50 MHz | 403 kHz |
+| 6.25 MHz | 417 kHz |
+| 833 kHz | 208 kHz |
+| 125 kHz | 31 kHz |
+
+A fixed 1 MHz TCK on the 833 kHz target reads a wrong IDCODE; that run is the control in the tests. Each wait
+counts Y down (1000 us by default, `rtck_timeout_us`). When RTCK does not follow in that time, the program
+drives TCK low and executes `halt`. The host reads CTRL bit 0 as 0, with the program counter on the `halt`, and
+restarts the SM.
+
+**SWD.** The same three steps as the JTAG shift, 4 ticks per SWCLK period. Both ends sample SWDIO on the rising
+edge and change it after one. The program numbers the rising edges of a transaction R1 to R46 (turnaround 1):
+
+| edges | what |
+|---|---|
+| R1-R8 | request, driven by the chip |
+| R9 | turnaround; the target starts to drive ACK0 |
+| R10-R12 | the chip samples ACK0-2 |
+| R13-R45 | read: 32 data bits and the parity, sampled by the chip. Write: R13 is the turnaround, R14-R46 data and parity |
+| R46 | read: turnaround |
+
+The target's output must be valid 16 x clkdiv - 3 clocks after the rising edge: 13 clocks at clock / 16. The tests
+run 13 (passes) and 14 (the ACK is misread and the model reports bus contention).
+
+**SWO.** 16 ticks per bit up to clock / 64, as `uart_rx`; above that 8 ticks per bit, up to clock / 32
+(1.5625 Mbaud at 50 MHz). The first sample is 1.5 bits after the step that saw the start edge, the stop bit is
+checked at its centre, and the push and the return to `wait` take 2 ticks of the remaining half bit. Both modes
+receive a stream whose rate is 2 % off.
+
+**PS/2 host.** 2 us ticks. The idle loop is two steps, so DATA is read within 10 us of a falling clock edge; the
+clock stays low for 30-50 us. Each clock cycle of a frame has a 300 us timeout, and a device has 15 ms to start
+clocking a command.
+
+**PS/2 device.** 16 ticks per clock period. DATA changes 4 ticks after the rising edge and 4 before the falling
+edge: 20 us of setup and hold at 12.5 kHz, where the protocol asks for 5.
+
+### 3. The peers
+
+They are written from the standards, not from the programs (`jx/peers_debug.jl`):
+
+- **`JtagChain`**: any number of TAPs in series, each with the 16-state controller of IEEE 1149.1, an instruction
+  register of its own length, IDCODE (or none), a read / write data register, and BYPASS. The TAPs power up in
+  arbitrary states. TRST resets them without TCK; SRST changes are logged. With `rtck` the TAPs are clocked by TCK
+  synchronised through two flip-flops of a target clock, and return that clock. It checks TMS and TDI setup and
+  hold and measures the TCK high and low times.
+- **`SwdTarget`**: an SW-DP with a MEM-AP, from ADIv5: line reset, the JTAG-to-SWD sequence, the dormant state
+  with the Selection Alert sequence and activation code, request parity, the DPIDR-first rule, WAIT and FAULT,
+  sticky flags and ABORT, posted AP reads, RDBUFF, the banked registers DLCR / TARGETID / DLPIDR, turnarounds of
+  1-4 periods, overrun detection, and multi-drop selection by TARGETSEL. It checks SWDIO setup and hold on every
+  edge it samples. Two of them on the same pins make a multi-drop bus.
+- **`SwoSource`** with its own ITM packet encoders: a trace stream as 8N1 frames, back to back or paced.
+- **`Ps2Device`** and **`Ps2Port`**: a keyboard and a PC port. The keyboard waits for an idle bus, gives way when
+  the host inhibits, resends, and clocks commands in. The port measures clock low / high, setup and hold.
+
+### 4. The tests (`jx/test_debug.jl`, 417 checks)
+
+| area | what is checked |
+|---|---|
+| JTAG | reset from an arbitrary state; IDCODE; instruction and data scans; a chain of three TAPs with 4-, 5- and 8-bit instruction registers, one without IDCODE (discovery, then a write to the middle TAP through two BYPASS registers); 100 kHz, 1 MHz, 2 MHz at a 48 MHz clock, and the 3.125 MHz maximum with TDO delays 0 / 2 / 5 (6 fails) |
+| JTAG reset pins | TRST resets the TAP with no TCK and IDCODE is selected again; SRST is open drain: low when asserted, undriven when released, no contention when the target holds it low |
+| JTAG adaptive clocking | targets with 50 MHz, 6.25 MHz, 833 kHz and 125 kHz clocks: chain discovery and scans correct, TCK never ahead of RTCK; the same slow target with a fixed TCK fails; a target whose clock stops: the SM halts with TCK low after the timeout, the host restarts it and reads the IDCODE again |
+| SVF | `chain.svf` on the three-TAP chain: header and trailer bits, sticky TDI / MASK, RUNTEST, a scan that ends in Pause-DR; a wrong expectation is reported; TRST through the pin; masked bits ignored |
+| SWD | select from JTAG; DPIDR; power-up; MEM-AP IDR; memory write and read-back; WAIT retried for reads and writes; FAULT and the sticky flags; write parity made on the chip; read parity checked on the chip; requests with bad parity and the DPIDR-first rule (no answer, recovery by line reset); 100 kHz, 1 MHz and the maximum with output delays 1 / 6 / 13 (14 fails) and 0 / 8 idle cycles |
+| SWD turnaround | 2, 3 and 4 periods: memory access, WAIT, DLCR read back; a chip compiled for another length gets no usable answer |
+| SWD multi-drop | two targets on one bus: neither answers a plain DPIDR read; TARGETSEL selects one; TARGETID and DLPIDR show which; each one's memory is written and only its own changes; an id nobody has selects nobody; no contention at any time |
+| SWD overrun detection | with ORUNDETECT set, WAIT is followed by the data phase and the two stay in step, for reads and writes; the control (host skipping the data phase) loses step until a line reset |
+| SWD dormant | a dormant DP ignores line reset and JTAG-to-SWD, wakes on the alert sequence, goes dormant again on 0xE3BC |
+| SWO | an ITM stream (sync, text, 32-bit value, timestamps, a DWT packet, overflow) at 115200 to 1562500 baud, and 1.5 Mbaud from 48 MHz; a 2 % rate error both ways at 16 and at 8 ticks; a continuous stream at 460800 baud arrives whole, at 781250 baud bytes are lost whole; frames with a bad stop bit dropped; with nobody reading, four bytes kept, the rest dropped whole, the stream still aligned |
+| PS/2 host | bytes at 30 / 40 / 50 us half periods; bad parity and stop; a device that stops in a frame; typed text decoded; a full RX FIFO inhibits the device and nothing is lost; commands with acknowledge; a command racing a scan code at 16 offsets; no device (0x500) |
+| PS/2 device | frames at 10, 12.5 and 16 kHz with clock and setup / hold limits; an inhibit in the middle of a frame (the byte is sent again); commands from the host, with good and bad parity; a command while a scan code waits |
+| PS/2 keyboard and mouse | the chip's device port with keyboard firmware against its host port with the PC driver: reset, id, LEDs, typematic rate, an unknown command refused, typing with Shift, keys with the 0xE0 prefix, Pause, repeats of a held key; a mouse with and without the wheel, movement packets with sign and overflow; a resend after a parity error |
+| together | `debug.json` and `debug.md` give the same image; `probe.md`: JTAG with RTCK and reset pins, SWD, an ITM trace and a keyboard at once; `debug.md`: a JTAG scan and an SWD memory access interleaved while the chip's PS/2 device types into its own host port |
+
+Result: 417 of 417 checks pass, also when the model returns garbage from a disabled SRAM (`PW_MEN_X=1`).
+
+### 5. What is not covered, and why
+
+Everything in this list needs something the chip does not have. Nothing here is left out for lack of a program.
+
+- **JTAG and SWD above clock / 16.** A shift step needs `out`, `in` and a `jmp`, and an SM steps once every 4
+  clocks: 3.125 MHz at 50 MHz. Faster needs a state machine that steps every clock.
+- **Continuous SWO at the top line rate.** The RX FIFO is four words and the host reads it over SPI. With the host
+  clock at clock / 16, a stream at 460800 baud (46 k bytes/s) is received whole and 781250 baud back to back loses
+  bytes. The host port also runs at clock / 8, and in the model that carries 781250 baud (78 k bytes/s) whole;
+  that setting is measured but not yet in the test file. At clock / 4 the host port no longer works. So
+  1.5625 Mbaud back to back (156 k bytes/s) needs a deeper FIFO or a faster host port: new silicon. Faster lines
+  work today when the bytes come in bursts of up to four (the tests pace 1.5625 Mbaud at 17 k bytes/s). Bytes are
+  dropped whole, so the packets after a gap decode again.
+- **Adaptive clocking above 0.4 x clock / 16.** The timeout costs four steps per bit: 1.25 MHz at 50 MHz.
+- **Typematic repeat without the host.** The repeat timer is in the firmware (`ps2_kbd_tick!`); the chip sends
+  what the host queues.
+- **Electrical levels.** The pads are 3.3 V. A 5 V PS/2 device or a 1.8 V debug port needs level shifters, and
+  PS/2 and SRST need pull-ups.
+
+Not attempted, although the silicon may allow it:
+
+- **SWO in Manchester encoding.** The fast lane decodes Manchester at the full clock rate and can start a frame on
+  a one-bit sync pattern, so single frames of up to 8 bytes look possible. Frames that follow each other closely
+  would need the lane re-armed between them by an SM, and that latency has not been measured. The asynchronous
+  encoding above is what was built and tested.
+
+Host software that was not written: boundary-scan description (BSDL) handling, the SVF `PIO` / `PIOMAP` commands
+(parallel pins), and SWD overrun recovery beyond the line reset.
+
+### 6. How the frozen chip took these on
+
+None of these protocols was in the design when `src/pw_core.v` was last changed. Each arrives on the chip the same
+way:
+
+1. **A row in a spec.** `| jtag | jtag_ctrl | 0 | tck=uo0 ... rtck=ui1 | tck_hz=1M |`.
+2. **The generator runs.** `jx/pwc/pwc.jl` calls the family's function with the pins and parameters. It writes a
+   state-machine program for exactly that row: the pins become `.define` lines, the rate becomes a clock divider,
+   and options add or remove instructions.
+3. **The assembler** (`tools/pwasm.py`) turns the program into 32-bit instruction words and the SM's register
+   values.
+4. **The image.** `image.json` is the ordered list of host register writes: 24 writes for `probe.md`.
+5. **The host loads it over SPI** into the SM's quarter of the program SRAM and starts the SMs together.
+
+So a feature is adopted by changing the program the compiler emits, never the hardware under it:
+
+| feature | what changed | cost on the chip | instructions it rests on |
+|---|---|---|---|
+| JTAG shifts and TMS vectors | new family | 35 instructions, 1 SM | `out pins` / `in pins` with side-set for TCK; `set pins` for TMS |
+| TRST, SRST | two optional pins in the row; a third command kind | +4 instructions per pin | `setp` (write one absolute pin); the open-drain mask for SRST on a uio pin |
+| Adaptive clocking, with a timeout | one optional pin, `rtck`; parameter `rtck_timeout_us` | +12 instructions | `wait 0 / 1 gpio ... timeout` on an arbitrary pin, counting Y down, with the side-set still applied while it waits; `jmp c`; `halt` |
+| SWD transaction | new family | 73 instructions, 1 SM | `dirp` to turn SWDIO round; `cmp` and `jmp nz` on the ACK; `par` and `xor` for both parities; `tst` on the RnW bit |
+| Turnaround of 2-4 periods | parameter `turnaround` | +8 instructions per extra period | two `nop side` per extra clock, at the four places a turnaround occurs |
+| Multi-drop, overrun detection | bit 9 of the TX word | +6 instructions | `shr` and `jmp z` in the WAIT / FAULT path jump into the read or write code that is already there |
+| Dormant wake-up, JTAG-to-SWD, line reset | none: host words | 0 | the raw-output command the first version already had |
+| SWO | new family | 12 instructions, 1 SM | `wait 0 pin`, delays, `in pins`, `jmp pin`, `push noblock` |
+| ITM decoding, SVF, chain discovery | none: host code | 0 | - |
+| PS/2 host and device | two new families | 85 and 55 instructions | open-drain pins, `wait ... timeout` counting down Y, `par` for the parity, `mov y, status` to see a full FIFO |
+| Scan codes with 0xE0, Pause, Shift, mouse packets, keyboard and mouse firmware, resend, typematic | none: host code | 0 | - |
+
+One instruction set carried all of it. Three properties of the chip did the work:
+
+- **Per-instruction side-set and delay.** A clock and a data pin change in the same step, with a known number of
+  ticks between steps. That is what makes the setup and hold figures above exact instead of measured.
+- **An ALU with flags, and parity as an operation.** The SWD program decides on the ACK and makes and checks
+  parity in the turnaround, where the wire leaves no time for the host. The PS/2 programs check a frame before
+  the host sees it.
+- **`wait` on any pin, with an optional timeout.** Adaptive clocking is two `wait`s, and their timeout is what
+  turns a dead target into a halted SM. PS/2 follows a clock it does not own and still notices a device that
+  stops.
+
+What changed between two variants of a family is small and visible. The shift loop of `jtag_ctrl`, without and
+with `rtck`:
+
+```text
+sb: out pins, 1 side 0 [1]      |  sb: out pins, 1 side 0
+    in pins, 1 side 1           |      set y, 4000 side 0
+    jmp x--, sb side 1          |      wait 0 gpio RTCK timeout side 0 [1]
+                                |      jmp c, tmo side 0
+                                |      in pins, 1 side 1
+                                |      set y, 4000 side 1
+                                |      wait 1 gpio RTCK timeout side 1
+                                |      jmp c, tmo side 1
+                                |      jmp x--, sb side 1
+```
+
+(4000 ticks of 250 ns is the 1000 us default at tck_hz = 1 MHz. The capture flag moves from Y to Z to free Y for
+the count.)
+
+`julia jx/pwc/pwc.jl examples/protocols/probe.md -o out/` writes these programs as `.pws` files beside the image,
+so what the chip runs for a given row can always be read.
+
+### 7. Pitfalls
+
+The programs of the first step (JTAG, SWD, PS/2) passed their first run; the twelve checks that failed then were
+wrong expectations in the test. The second step (reset pins, RTCK, turnaround, multi-drop, overrun detection,
+dormant, SWO, the PS/2 layers) had fourteen failing checks in its first run. One was a bug in the host code, one a
+bug in a peer, the rest were the test. Each is a point about the protocols or the chip:
+
+1. **A fractional clkdiv is exact on average, not per period.** At 1 MHz from 50 MHz clkdiv is 3.125, so a
+   4-tick TCK period is 48 or 52 clocks. JTAG and SWD do not care. The tests check the average and the shortest
+   period; rates with an integer divider (the maximum, and 2 MHz at 48 MHz) are exact.
+2. **The host port has priority.** Two commands pushed back to back are sent back to back, before the device's
+   0xFA to the first. A driver waits for the reply, as a PC does.
+3. **A broken frame needs the timeout to end it.** A frame that follows within 300 us of a device that stopped is
+   read as the rest of the broken one.
+4. **A command queued during a frame waits.** The chip finishes reading the scan code first. The real race is a
+   command and a start bit in the same few microseconds; the test sweeps that offset and the keyboard gives way.
+5. **Request bytes have known values.** The test checks the six every probe sends (0xA5, 0x81, 0x8D, 0xB1, 0xBD,
+   0xBB) and the TARGETSEL word.
+6. **Integer literals have a width.** `0xf << 13` is 0 in Julia (a UInt8 shift). This cost three test expectations
+   and one line of the SWD peer, where `0x1a << 4` never matched the activation code.
+7. **DP register 0x4 is banked.** After reading DLPIDR, SELECT still pointed at bank 3 and the power-up sequence
+   wrote the wrong register. `swd_powerup!` now selects bank 0 first. This was the host bug.
+8. **A scan that ends in Pause-DR is not updated.** Its bits stay in the shift register and come out of the next
+   scan. The SVF file expects them there; the test first expected an Update that the standard does not make.
+9. **Serve every FIFO in every loop.** With a trace stream running, a host that polls the SWO FIFO only between
+   JTAG scans loses bytes. The host loop now reads all FIFOs on each pass.
+10. **Pins before the image is loaded.** Every uo pin is low from reset until the image sets it, so TRST on a uo
+    pin holds the target in reset while the chip is configured. The chain model counts that reset. SRST belongs on
+    a uio pin, which is an input until then.
+11. **`const` inside a `@testset`,** again (Parts III and IV).

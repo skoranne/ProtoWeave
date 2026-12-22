@@ -49,6 +49,10 @@ execute datapath, so one SM tick is 4 x clkdiv clocks: 12.5 M ticks/s at 50 MHz 
 | DMX512 (`dmx_tx`, `dmx_rx`) | transmitter and receiver | 250 kbaud 8N2, break / MAB timing, 512 slots | 250 kbaud | 1 SM each | break, MAB, slots, break detection | universe buffer | `test_serial2.jl` 47 | G | [user guide II](USER_GUIDE.md#dmx512-dmx_tx-dmx_rx) |
 | MIDI 1.0 (`midi_rx`, `midi_tx`, `midi`) | in and out | 31250 baud 8N1, running status, real time, SysEx | 31250 baud | 1-2 SMs | framing, real-time byte filter | message parsing (`PWC.MidiParser`) | `test_serial2.jl` 16 | G | [user guide II](USER_GUIDE.md#midi-midi_rx-midi_tx-midi) |
 | 1-Wire (`onewire`) | master | standard and overdrive timing, reset/presence, SEARCH ROM | overdrive | 1 SM, 1 open-drain pin | reset, presence, read / write slots | CRC-8, ROM search | `test_serial2.jl` 134 (101 of them CRC-8) | G | [user guide II](USER_GUIDE.md#1-wire-onewire) |
+| JTAG (`jtag_ctrl`) | controller | IEEE 1149.1: TMS vectors, 1-16 bit shifts with TDO capture, any chain length; TRST and SRST pins; adaptive clocking (RTCK) with a timeout; 100 kHz-3.125 MHz | TCK clock/16 = 3.125 MHz (1.25 MHz with RTCK) | 1 SM | TCK, TMS, TDI with 2 ticks of setup and hold, TDO sampling, reset pin levels, waiting for RTCK on every edge | TAP navigation, IR / DR scans, chain discovery, SVF files (`PWC.JtagHost`, `PWC.SvfPlayer`, `tools/pwdebug.py`) | `test_debug.jl` (417 in all) | G | [user guide V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2) |
+| ARM SWD (`swd_ctrl`) | controller | ADIv5 SW-DP: line reset, JTAG-to-SWD, dormant wake-up, DP / AP reads and writes, WAIT / FAULT, turnaround 1-4, multi-drop (TARGETSEL), overrun detection; 100 kHz-3.125 MHz | SWCLK clock/16 = 3.125 MHz | 1 SM, 1 bidirectional pin | the whole transaction: request, turnaround, ACK, the data phase the ACK allows (or always), both parities, idle cycles | WAIT retries, DP / AP register protocol, target selection, MEM-AP memory access (`PWC.SwdHost`) | `test_debug.jl` | G | [user guide V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2) |
+| ARM SWO trace (`swo_rx`) | receiver | asynchronous (NRZ) encoding, 115200 baud-1.5625 Mbaud | 1.5625 Mbaud (clock/32); 46 k bytes/s sustained through the host port at SCK = clock/16 | 1 SM | start edge, centre sampling at 16 or 8 ticks per bit, stop-bit check, whole-byte drop on overflow | ITM / DWT packet decoding (`PWC.itm_decode`) | `test_debug.jl` | G | [user guide V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2) |
+| PS/2 (`ps2_host`, `ps2_device`) | host port and device (keyboard / mouse) | device clock 10-16.7 kHz, odd parity, host-to-device commands with acknowledge, inhibit, resend; keyboard (scan code set 2 with 0xE0 keys, typematic) and mouse (with wheel) dialogues | 16.7 kHz | 1 SM each, 2 open-drain pins | host: framing, parity and stop checks, timeouts, inhibit on a full FIFO, request to send. Device: the clock, framing, bus-idle check, resend after an inhibit, command reception | scan codes, mouse packets, the command dialogue, keyboard / mouse firmware (`PWC.Ps2HostDriver`, `PWC.Ps2Keyboard`, `PWC.Ps2Mouse`) | `test_debug.jl`, including the chip's device typing into its own host port | G | [user guide V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2) |
 | WS2812 (`ws2812`, user-defined) | transmitter | 800 kb/s | 800 kb/s | 1 SM | pulse widths | pixel data | `test_compiler.jl` 3 | G | [example](../examples/protocols/ws2812.jl) |
 | AXI4-Stream style (`axis_tx`, `axis_rx`) | source and sink | valid/ready with a forwarded clock, 1-8 bit beats | ACLK 781 kHz | 1 SM each | handshake, back-pressure | data | `test_compiler.jl` 1 | G | [compiler](PROTOCOL_COMPILER.md#noc-links) |
 | NoC links: 4-phase, 2-phase, credit (`hs4_*`, `hs2_*`, `credit_*`) | sender and receiver | bundled data, credit flow control | handshake-limited | 1 SM each | handshake, credits | data | `test_compiler.jl` 3 + 9 wire-level | G | [compiler](PROTOCOL_COMPILER.md#noc-links) |
@@ -74,6 +78,11 @@ One spec row each. A chip image is any combination of rows that fits in four SMs
 | dmx     | dmx_tx            | tx=uo1                                         | break_us=176 mab_us=12                  |
 | midi    | midi              | tx=uo0 rx=ui0                                  | drop=248,254                            |
 | temp    | onewire           | bus=uio3                                       |                                         |
+| probe   | jtag_ctrl         | tck=uo0 tms=uo1 tdi=uo2 tdo=ui0 trst=uo4 rtck=ui1 | tck_hz=1M                            |
+| arm     | swd_ctrl          | swclk=uo3 swdio=uio6                           | swclk_hz=1M                             |
+| trace   | swo_rx            | swo=ui2                                        | baud=115200                             |
+| kbd     | ps2_host          | clk=uio2 data=uio3                             |                                         |
+| key     | ps2_device        | clk=uio0 data=uio1                             | clock_hz=12500                          |
 | strip   | ws2812            | dout=uo6                                       | bit_rate=800k                           |
 | s_out   | axis_tx           | clk=uio0 valid=uio1 ready=ui0 data=uo0         | clk_hz=250k width=4                     |
 | link    | credit_tx         | data=v4 valid=v0 credit=v1                     | width=4                                 |
@@ -242,6 +251,8 @@ Also in the other suites:
 | 10BASE-T | both ends are peers: auto-negotiation, frames in and out | |
 | AXI4-Stream, 4-phase, 2-phase, credit | source / sender | sink / receiver, back-pressure from the RX FIFO |
 | 1-Wire | master | - |
+| JTAG, SWD, SWO | controller (`jtag_ctrl`, `swd_ctrl`) and trace receiver (`swo_rx`): the probe side | - |
+| PS/2 | host port (`ps2_host`): reads a keyboard, sends commands | device (`ps2_device`): is the keyboard, makes the clock. Both on one chip in `examples/protocols/debug.md` |
 
 ### 2.6 USB low speed and 10 Mbit Ethernet: what the chip does itself
 
@@ -289,11 +300,12 @@ host codec, and tests against peers written from each protocol's specification. 
 | LIN 2.x, DMX512, MIDI 1.0, 1-Wire | `fb272be` | `jx/pwc/protocols_serial2.jl` (413 lines, 4 families), `host_serial2.jl`, `tools/pwserial2.py` | `jx/test_serial2.jl` (787) | [user guide, Part II](USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire) |
 | NASDAQ ITCH 5.0 / MoldUDP64, OUCH 4.2 / SoupBinTCP | `a2106b0` | `jx/pwc/protocols_finance.jl` (379 lines), `tools/pwfin.py` | `jx/test_finance.jl` (186) | [user guide, Part III](USER_GUIDE.md#part-iii-with-the-protocol-compiler-itchmoldudp64-and-ouchsoupbintcp) |
 | UART at 48 MHz, I2C Fast-mode Plus (1 MHz), CAN beside UART, SPI and I2C, lane beside SM protocols | this matrix | no new code: existing families with new settings | `jx/test_matrix.jl` | Section 2 |
+| JTAG (IEEE 1149.1) with reset pins and adaptive clocking, ARM SWD with multi-drop, SWO trace, PS/2 host and device: the other protocols the brief names | after `2effbbe` | `jx/pwc/protocols_debug.jl` (5 families), `host_debug.jl`, `tools/pwdebug.py` | `jx/test_debug.jl` (417), including four of them on one chip at once | [user guide, Part V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2) |
 | SPI target, I2C target | `c235bfd` | `jx/pwc/protocols_targets.jl` (242 lines), `programs/i2c_target.pws` | `jx/test_targets.jl` (290), including `spi_ctrl`->`spi_target` and `i2c_ctrl`->`i2c_target` on one chip at once | [user guide, Part IV](USER_GUIDE.md#part-iv-with-the-protocol-compiler-spi-and-i2c-targets) |
 
 **How a new protocol is added.** It is one generator function. It takes the channel (clock, pins, parameters) and
 returns programs, lane registers and FIFO formats. `examples/protocols/ws2812.jl` is a complete one in about 30
-lines. The user guide walks through four ways to do it:
+lines. The user guide walks through five ways to do it:
 
 - **Part I, by hand.** The USB low-speed device. It covers fitting in the tick budget, splitting the work between
   the SM and the host, and timing discipline.
@@ -303,6 +315,9 @@ lines. The user guide walks through four ways to do it:
   program.
 - **Part IV, the target side.** SPI and I2C targets: following someone else's clock, preloading MISO, clock
   stretching, and proving the I2C timing margins by tick counting.
+- **Part V, debug ports and PS/2.** JTAG, SWD, SWO and both ends of PS/2: a sequence primitive against a
+  transaction that branches on the ACK, turnarounds without contention, a device-clocked bus with inhibit, and a
+  table of what each feature cost the frozen chip.
 
 **Learning instead of programming.** The learned protocol engine goes one step further. It watches a real device
 answer a master on the bus, learns the bit time, the frame sync and the response tables, and then answers in the
@@ -317,4 +332,6 @@ julia --project=<env> jx/test_compiler.jl               # every compiler family 
 julia --project=<env> jx/test_protocols.jl              # core, USB, 10BASE-T, lane, coprocessors, learned engine, BIST
 julia --project=<env> jx/test_serial2.jl                # LIN, DMX512, MIDI, 1-Wire
 julia --project=<env> jx/test_finance.jl                # ITCH, OUCH
+julia --project=<env> jx/test_targets.jl                # SPI and I2C targets
+julia --project=<env> jx/test_debug.jl                  # JTAG, SWD, SWO, PS/2
 ```

@@ -361,5 +361,7 @@ include("protocols_finance.jl")
 include("protocols_serial2.jl")
 include("host_serial2.jl")
 include("protocols_targets.jl")
+include("protocols_debug.jl")
+include("host_debug.jl")
 
 end # module

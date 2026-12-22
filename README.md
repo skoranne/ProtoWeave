@@ -28,7 +28,7 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 | **4** | **1** | **~96 k** | **50 MHz** |
 |:---:|:---:|:---:|:---:|
 | protocol state machines running at once | shared 4 KB SRAM for programs, frames, tables, ciphertexts | cells on 1.23 mm² (8x4 tiles) | signed off at all corners, DRC/LVS clean |
-| **21** | **100 / 100** | **n = 511** | **0** |
+| **25** | **100 / 100** | **n = 511** | **0** |
 | protocol families tested against independent peers, UART to USB 1.1, 10BASE-T and NASDAQ ITCH ([coverage](docs/PROTOCOLS.md)) | unseen transactions answered after learning I2C, CAN and USB | LWE ciphertext length of the on-chip homomorphic MAC (128-bit security size) | mismatches in 8.8 M clocks of trace replay, RTL against the golden model |
 
 > **For the judges: where each deliverable is**
@@ -41,14 +41,14 @@ Program it, compile it from a table, or let it learn by watching. Then let it co
 > | assembler, toolchain, example programs | assembler [`tools/pwasm.py`](tools/pwasm.py), programs in [`programs/`](programs/), protocol compiler [`jx/pwc/`](jx/pwc/) with specs in [`examples/protocols/`](examples/protocols/), host driver [`tools/pwhost.py`](tools/pwhost.py), [user guide](docs/USER_GUIDE.md) (three worked protocols) |
 > | verification write-up | [docs/VERIFICATION.md](docs/VERIFICATION.md) (golden model, trace replay on the RTL, cocotb RTL and gate level, sign-off), [docs/FORMAL.md](docs/FORMAL.md) (Lean and SymbiYosys) |
 > | demo | [`tools/pw_mpy_demo.py`](tools/pw_mpy_demo.py) on the RP2350 demo board, and "How to test" in [docs/info.md](docs/info.md) |
-> | reprogrammability | LIN, DMX512, MIDI, 1-Wire, ITCH and OUCH were added after the silicon was frozen, in software only ([PROTOCOLS.md, section 3](docs/PROTOCOLS.md#3-protocols-it-was-not-designed-for)) |
+> | reprogrammability | LIN, DMX512, MIDI, 1-Wire, ITCH, OUCH, the SPI and I2C target roles, JTAG, SWD, SWO and PS/2 were added after the silicon was frozen, in software only ([PROTOCOLS.md, section 3](docs/PROTOCOLS.md#3-protocols-it-was-not-designed-for)) |
 
 ## What makes it different
 
 > **1. Protocols are software.** Four PIO-style state machines share one execute datapath as a barrel, and a
 > full-rate SERDES lane runs beside them. Load a new protocol over SPI at run time: UART, SPI, I2C, CAN, a USB 1.1
-> low-speed device, 10BASE-T auto-negotiation and Ethernet frames, LIN, DMX512, MIDI, 1-Wire, AXI4-Stream, NoC links,
-> WS2812. No new silicon.
+> low-speed device, 10BASE-T auto-negotiation and Ethernet frames, JTAG, SWD, SWO, PS/2, LIN, DMX512, MIDI, 1-Wire,
+> AXI4-Stream, NoC links, WS2812. No new silicon.
 
 > **2. A protocol compiler, from a table to a chip image.** Write one row per interface; the compiler allocates
 > state machines and pins, computes the clock dividers (error typically under 0.01 %), generates and assembles the
@@ -92,6 +92,8 @@ specification. The full table, with roles, rates, the hardware/host split and th
 | I2C target | 100 and 400 kHz: address match, write, read to NACK, repeated START; timing margins from tick counting | the whole byte protocol, clock stretching on FIFO full/empty |
 | USB 1.1 | low-speed device at 1.5 Mb/s; full-speed framing at 12 Mb/s on the lane | NRZI, bit stuffing, CRC16, SYNC, EOP, handshakes in the turnaround |
 | 10BASE-T | link pulses, FLP auto-negotiation, frames with FCS (ARP, ping) | Manchester, clock recovery, preamble/SFD, CRC-32, NLP/FLP |
+| JTAG, ARM SWD, SWO | IEEE 1149.1 scans on chains of any length, TRST / SRST, adaptive clocking (RTCK), SVF files; ADIv5 DP / AP access with memory read and write, multi-drop, dormant wake-up, 100 kHz to 3.125 MHz; ITM trace to 1.5625 Mbaud | TCK / TMS / TDI timing and TDO capture, waiting for RTCK; the whole SWD transaction: turnaround, ACK, data phase, both parities; trace byte framing |
+| PS/2 | host port and device (keyboard, mouse with wheel) at 10-16.7 kHz, commands with acknowledge, inhibit, resend | framing, parity, timeouts, the device clock, resend after an inhibit |
 | CAN 2.0, LIN 2.x, DMX512, MIDI, 1-Wire, WS2812 | 125/500 kb/s CAN with arbitration; LIN commander and responder; DMX 512 slots; 1-Wire standard and overdrive | bit timing, arbitration, breaks, slots |
 | AXI4-Stream, 4-phase, 2-phase, credit links | source and sink with back-pressure | handshakes, credits |
 | ITCH 5.0 / MoldUDP64, OUCH 4.2 / SoupBinTCP, FIX | feed filter at 1.98 MB/s; order gate with risk checks; FIX parse, check and auto-reply | parsing, filtering, risk gate |
@@ -202,6 +204,7 @@ model or its partner protocol.
 Added after the silicon was frozen, in software only (the chip is unchanged): **LIN 2.x, DMX512, MIDI 1.0 and 1-Wire** (`jx/pwc/protocols_serial2.jl`,
 tests in `jx/test_serial2.jl`, worked example in [user guide, Part II](docs/USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire)).
 Also software only: **SPI and I2C target roles** (`spi_target` modes 0-3 up to 2.08 MHz SCK, `i2c_target` 100/400 kHz with clock stretching), so one chip runs both controller and target roles at once ([user guide, Part IV](docs/USER_GUIDE.md#part-iv-with-the-protocol-compiler-spi-and-i2c-targets), tests in `jx/test_targets.jl`).
+Also software only: **JTAG, ARM SWD, SWO and PS/2** (`jtag_ctrl`, `swd_ctrl`, `swo_rx`, `ps2_host`, `ps2_device`). The chip is a debug probe: it finds the devices on a scan chain, follows a slow target's RTCK, plays SVF files, reads a Cortex-M's memory over SWD (also on a multi-drop bus) and receives its ITM trace. It is also either end of a PS/2 link, as a keyboard, a mouse or the PC port. The user guide lists what each feature cost the frozen chip, in instructions ([Part V](docs/USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2), tests in `jx/test_debug.jl`).
 
 **A fast serial lane runs beside the barrel.** It is a SERDES at the full clock rate:
 - NRZ, NRZI and Manchester line coding;
@@ -374,7 +377,8 @@ BIST.
 - **Tests against independent models.** The golden-model suites run the chip against independent protocol peers:
   - core 64 tests, USB 19, 10BASE-T 16, fast lane 23;
   - coprocessors 48, learned engine 8, BIST 17;
-  - compiler 90; finance (ITCH, OUCH) 186; LIN, DMX512, MIDI, 1-Wire 787.
+  - compiler 90; finance (ITCH, OUCH) 186; LIN, DMX512, MIDI, 1-Wire 787; SPI and I2C targets 290;
+    JTAG, SWD, SWO, PS/2 417.
 - **Trace replay.** Every golden-model trace is replayed on the generated Verilog, comparing every output on every
   clock ([VERIFICATION.md](docs/VERIFICATION.md)): 55 traces, 8.83 M clocks, 0 mismatches on the current RTL.
 
@@ -457,6 +461,7 @@ julia --project=<env> jx/pwc/pwc.jl examples/protocols/mixed.md -o out/   # comp
 julia --project=<env> jx/test_compiler.jl          # protocol compiler tests (golden model)
 julia --project=<env> jx/test_matrix.jl            # conformance sweep: writes docs/protocol_matrix.json and the
                                                   #   tables in docs/PROTOCOLS.md
+julia --project=<env> jx/test_debug.jl             # JTAG, SWD, SWO, PS/2 (golden model against TAP, SW-DP, ITM and PS/2 peers)
 julia --project=<env> jx/learn/test_lpe.jl         # learned protocol engine study (I2C, CAN, USB LS)
 ```
 
