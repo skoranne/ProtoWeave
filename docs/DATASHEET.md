@@ -760,7 +760,7 @@ Access types: R/W = read and write; RO = read only; WO = write only; W/R = write
 | `0x485` | ID | RO | `0x4A585057` | 31:0 | "JXPW" |
 | `0x486` | SMEN | W/R | `0x0` | 3:0 | Write: enable mask (start SMs together). Read: current enables |
 | | | WO | | 11:8 | Divider phase reset for the selected SMs |
-| `0x487` | VERSION | RO | `0x00040600` | 31:0 | Core version 4.6 |
+| `0x487` | VERSION | RO | `0x00040700` | 31:0 | Core version 4.7 (4.6: `0x00040600`) |
 
 ### 8.3 Fast serial lane registers (`0x488`-`0x492`)
 

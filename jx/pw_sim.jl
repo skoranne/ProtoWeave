@@ -165,4 +165,8 @@ end
 
 hpush!(sim, sm, words) = hwrite!(sim, sm_addr(sm, R_TX), UInt32.(words); inc=false)
 fstat(sim, sm) = (v = hread!(sim, sm_addr(sm, R_FSTAT))[1]; (tx=Int(v & 0xff), rx=Int((v >> 8) & 0xff)))
-hpop!(sim, sm, n) = hread!(sim, sm_addr(sm, R_RX), n; inc=false)
+# RX read word: [15:0] the FIFO head, [18:16] the level before the pop (silicon 4.7; 0 on 4.6)
+hpop!(sim, sm, n) = hread!(sim, sm_addr(sm, R_RX), n; inc=false) .& 0x0000ffff
+"""Read the RX FIFO in one streaming transfer of `n` words, without asking for the level first: returns the words
+whose level field was not 0 (silicon 4.7)."""
+hdrain!(sim, sm, n=5) = [w & 0x0000ffff for w in hread!(sim, sm_addr(sm, R_RX), n; inc=false) if (w >> 16) & 0x7 != 0]

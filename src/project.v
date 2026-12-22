@@ -19,6 +19,14 @@ module tt_um_jxls_protoweave (
     input  wire       rst_n     // reset_n - low to reset
 );
 
+  // Reset: asserted asynchronously by rst_n, released on a clock edge through two flip-flops, so that every
+  // register leaves reset in the same clock, whenever rst_n rises (it is not synchronous to clk on the board).
+  reg [1:0] rst_sync;
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) rst_sync <= 2'b00;
+    else        rst_sync <= {rst_sync[0], 1'b1};
+  wire rst_ni = rst_sync[1];
+
   wire [31:0] m, mdin;
   wire        mwe, men;
   wire [15:0] maddr;
@@ -27,12 +35,12 @@ module tt_um_jxls_protoweave (
   // samples per clock: 80 M samples/s at 40 MHz). The core synchronises it with two rising-edge stages, in step with
   // the rising-edge synchroniser of the same pins.
   reg [15:0] ein;
-  always @(negedge clk or negedge rst_n)
-    if (!rst_n) ein <= 16'd0;
-    else        ein <= {ui_in, uio_in};
+  always @(negedge clk or negedge rst_ni)
+    if (!rst_ni) ein <= 16'd0;
+    else         ein <= {ui_in, uio_in};
 
   pw_core core (
-      .clk(clk), .rst_n(rst_n),
+      .clk(clk), .rst_n(rst_ni),
       .ui(ui_in), .uio(uio_in), .m(m), .ein(ein),
       .uo(uo_out), .uio_out(uio_out), .uio_oe(uio_oe),
       .mwe(mwe), .maddr(maddr), .mdin(mdin), .men(men)

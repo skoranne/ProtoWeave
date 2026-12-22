@@ -279,14 +279,15 @@ def encode(line, defs, target, cfg):
         if kind not in ("pin", "gpio"):
             raise AsmError("wait source must be pin (relative to .in) or gpio (absolute)")
         f = ((pol & 1) << 15) | ((1 if kind == "pin" else 0) << 13) | ((1 if tmo else 0) << 12) | (idx & 31)
-    elif mn in ("in", "out"):
-        op = OPS[mn]
+    elif mn in ("in", "out", "xchg"):
+        # xchg dst, n (silicon 4.7): OUT dst, n that also shifts n bits in from the pins, in the same step
+        op = OPS["out" if mn == "xchg" else mn]
         tbl = IN_SRC if mn == "in" else OUT_DST
         n = parse_int(a[1], defs)
         if not (1 <= n <= 16):
             raise AsmError("bit count must be 1..16")
         crc = len(a) > 2 and a[2] == "crc"
-        f = (tbl[a[0]] << 13) | ((1 if crc else 0) << 12) | (n & 15)
+        f = (tbl[a[0]] << 13) | ((1 if crc else 0) << 12) | ((1 if mn == "xchg" else 0) << 11) | (n & 15)
     elif mn in ("push", "pull"):
         op = OPS[mn]
         blk = 1

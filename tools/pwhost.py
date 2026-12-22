@@ -114,4 +114,10 @@ class ProtoWeave:
         return (self.rsm(sm, "fstat") >> 8) & 0xFF
 
     def pop(self, sm, n):
-        return self.read(sm_addr(sm, "rxfifo"), n, inc=False)
+        """n words from the RX FIFO (the data, bits [15:0] of each read word)."""
+        return [w & 0xFFFF for w in self.read(sm_addr(sm, "rxfifo"), n, inc=False)]
+
+    def drain(self, sm, n=5):
+        """Silicon 4.7: read the RX FIFO in one streaming transfer of n words, without asking for the level first.
+        Each read word carries the FIFO level before its pop in bits [18:16]; words with level 0 are not valid."""
+        return [w & 0xFFFF for w in self.read(sm_addr(sm, "rxfifo"), n, inc=False) if (w >> 16) & 7]

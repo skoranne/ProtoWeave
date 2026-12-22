@@ -127,7 +127,7 @@ SM registers:
 | 3 | EXECCTRL | wrap_bottom/top [15:0], jmp_pin [20:16], side_pindir [21] |
 | 4 | SHIFTCTRL | in_right[0], out_right[1], autopush[2], autopull[3], push_th[8:4], pull_th[13:9] (0 = 16) |
 | 5 | TXFIFO | write pushes |
-| 6 | RXFIFO | read pops |
+| 6 | RXFIFO | read pops: [15:0] the word; version 4.7: [18:16] the FIFO level before the pop (0: no word), so one streaming read can drain the FIFO without reading FSTAT |
 | 7 | FSTAT | [7:0] TX level, [15:8] RX level |
 | 8 | CRCPOLY | |
 | 9 | CRC | current value |
@@ -147,7 +147,7 @@ Globals:
 | 4 | TIME | free-running clock counter |
 | 5 | ID | `0x4A585057` "JXPW" |
 | 6 | SMEN | [3:0] enable mask (start SMs together), [11:8] divider phase reset |
-| 7 | VERSION | `0x00040600` |
+| 7 | VERSION | `0x00040700` (4.6: `0x00040600`) |
 
 Fast lane:
 

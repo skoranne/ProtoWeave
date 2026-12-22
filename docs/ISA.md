@@ -19,7 +19,8 @@ Every instruction is 32 bits wide and executes in one SM tick (`clk / clkdiv`) p
 | 0  | `jmp [cond,] label` | cond [15:12], target [7:0] |
 | 1  | `wait pol pin\|gpio idx [timeout]` | pol [15], relative-to-in_base [13], timeout [12] (counts down Y, sets C on timeout), index [4:0] |
 | 2  | `in src, n [crc]` | src [15:13], also feed CRC [12], count [3:0] (0 = 16) |
-| 3  | `out dst, n [crc]` | dst [15:13], CRC [12], count [3:0] |
+| 3  | `out dst, n [crc]` | dst [15:13], CRC [12], exchange [11], count [3:0] |
+| 3  | `xchg dst, n [crc]` | an `out` with bit 11 set (version 4.7): it also shifts n bits from the pins into ISR in the same step |
 | 4  | `push [iffull] [block\|noblock]` | iffull [6], block [5] |
 | 5  | `pull [ifempty] [block\|noblock]` | ifempty [6], block [5] |
 | 6  | `mov dst, [!\|~\|::\|bswap] src` | dst [15:12], op [11:10] (none, invert, bit-reverse, byte-swap), src [3:0] |
@@ -30,6 +31,25 @@ Every instruction is 32 bits wide and executes in one SM tick (`clk / clkdiv`) p
 | 11 | `halt` | stops the SM (host sees it in CTRL) |
 
 `nop` is `mov y, y`.
+
+## XCHG (version 4.7)
+
+`xchg pins, n` writes n bits from OSR to the pins, as `out pins, n` does, and in the same step shifts n bits from
+the input pins (from in_base) into ISR, as `in pins, n` does. The pins are read as they were before the step's own
+write reaches them. There is no autopush on the input side; the input shift counter counts the bits, so
+`push iffull` works. A stalled `xchg` (autopull with an empty TX FIFO) does nothing, like a stalled `out`.
+
+It is the full-duplex step of a clocked serial bus. With side-set on the clock, a bit takes two steps:
+
+```
+bit:  xchg pins, 1 side 0     ; clock falls: next bit out; the level the target held during the last bit, in
+      jmp x--, bit side 1     ; clock rises: the target samples
+      in pins, 1 side 0       ; after the loop: the last bit
+```
+
+The input is sampled at the end of each bit instead of in its middle, so the target's output has a whole clock
+period, less the two-clock synchroniser, to settle. `jtag_ctrl` with `fast=true` uses it: TCK up to clock / 8.
+On version 4.6 bit 11 of `out` is ignored, so `xchg` there is a plain `out`.
 
 ## Jump conditions
 

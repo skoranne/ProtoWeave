@@ -144,7 +144,7 @@ class Board:
         return v & 0xFF, (v >> 8) & 0xFF
 
     async def pop(self, sm, n):
-        return await self.read(pwhost.sm_addr(sm, "rxfifo"), n, inc=False)
+        return [w & 0xFFFF for w in await self.read(pwhost.sm_addr(sm, "rxfifo"), n, inc=False)]
 
     async def stream(self, sm, words, nrx, max_rounds=1600, gap=100):
         q, got = list(words), []

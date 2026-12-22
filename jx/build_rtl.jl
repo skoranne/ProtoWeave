@@ -16,6 +16,16 @@ println("clocked: $(round(t, digits=1)) s")
 #   PW_IR_REWRITE=1              JuliaXLS IRRewrite before opt_main: variable shifts of thermometer / one-hot values
 #                                become comparator logic, each rewrite proved by LEC (docs/OPERATOR_SHARING.md).
 #                                PW_IR_REWRITE_SRC=<path to ir_rewrite.jl> loads it into an older JuliaXLS.
+# The XLS release is part of the result: src/pw_core.v of versions 4.6 and 4.7 is reproduced byte for byte only by
+# xls-v0.0.0-11114-g37df26fa6 (release 10563 gives a different netlist from the same source). Point XLS_BIN_DIR at
+# the unpacked release; PW_XLS_RELEASE names another one on purpose, PW_XLS_RELEASE=any takes whatever is found.
+const XLS_RELEASE = get(ENV, "PW_XLS_RELEASE", "11114-g37df26fa6")
+let optm = JC._xls_tool("opt_main")
+    optm === nothing && error("XLS tools not found: set XLS_BIN_DIR to the unpacked XLS release")
+    println("XLS: ", optm)
+    XLS_RELEASE == "any" || occursin(XLS_RELEASE, optm) ||
+        error("XLS release $XLS_RELEASE expected, found $optm (set XLS_BIN_DIR, or PW_XLS_RELEASE)")
+end
 mode = get(ENV, "PW_XLS", "share")
 rewrite = get(ENV, "PW_IR_REWRITE", "0") == "1"    # off: no area gain on pw_core after synthesis (docs/OPERATOR_SHARING.md)
 if rewrite && !isdefined(JuliaXLS, :IRRewrite)

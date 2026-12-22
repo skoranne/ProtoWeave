@@ -194,9 +194,10 @@ end
 # Constants and reset
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
-const PW_VERSION = 0x00040600          # 4.6: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
+const PW_VERSION = 0x00040700          # 4.7: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
                                        # linear-HE MAC, FIX engine, learned protocol engine, BIST and repair,
-                                       # SRAM enable gating
+                                       # SRAM enable gating; XCHG (OUT that also shifts in), RX FIFO level in
+                                       # the RX read word
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -423,9 +424,11 @@ function sm_step(s::SM, ins::UInt32, insb::UInt32, insc::UInt8, pins::UInt32, po
         else
             isr = nisr; isrc = nc
         end
-    elseif op == 0x03                               # OUT dst, count
+    elseif op == 0x03                               # OUT dst, count [, exchange: also shift `count` bits in]
         dst = (fb >> 13) & 0x0007
         cnt = UInt8(fb & 0x000f); n = cnt == 0x00 ? 0x10 : cnt
+        xin = bit16(fb, 11)                         # XCHG: the pins are sampled in the same step (as they were
+                                                    # before this step's own write), into ISR, without autopush
         refill = autopull && osrc >= pull_th
         if refill && txe
             stall = true
@@ -451,6 +454,11 @@ function sm_step(s::SM, ins::UInt32, insb::UInt32, insc::UInt8, pins::UInt32, po
                 isr = data; isrc = n
             elseif dst == 0x7
                 z = data
+            end
+            if xin
+                dmx = in_pins & mask16(n)
+                isr = n == 0x10 ? dmx : in_right ? (isr >> n) | (dmx << (0x10 - n)) : (isr << n) | dmx
+                ncx = isrc + n; isrc = ncx > 0x10 ? 0x10 : ncx
             end
         end
     elseif op == 0x04                               # PUSH [iffull] [block]
@@ -858,7 +866,10 @@ function sm_read(s::SM, r::UInt16)
     return r == 0x0 ? (UInt32(s.en) | (UInt32(s.stalled) << 2) | (UInt32(s.pc) << 8) | (UInt32(s.dly) << 16)) :
            r == 0x1 ? (UInt32(s.divint) << 16) | (UInt32(s.divfrac) << 8) : r == 0x2 ? s.pinctrl :
            r == 0x3 ? UInt32(s.wrap) | (UInt32(s.emisc) << 16) : r == 0x4 ? UInt32(s.shiftctrl) :
-           r == 0x5 ? UInt32(s.tx.n) : r == 0x6 ? (s.rx.n == 0x00 ? 0x00000000 : UInt32(fifo_head(s.rx))) :
+           r == 0x5 ? UInt32(s.tx.n) :
+           # RX: the head word in [15:0] and the FIFO level before this pop in [18:16] (0: the word is not valid), so
+           # a host can read the FIFO in one streaming transfer until the level is 0
+           r == 0x6 ? ((s.rx.n == 0x00 ? 0x00000000 : UInt32(fifo_head(s.rx))) | (UInt32(s.rx.n) << 16)) :
            r == 0x7 ? (UInt32(s.tx.n) | (UInt32(s.rx.n) << 8) | (UInt32(s.fz) << 16) | (UInt32(s.fc) << 17)) :
            r == 0x8 ? s.crcpoly : r == 0x9 ? s.crc : r == 0xa ? (s.crcmsb ? 0x00000020 : 0x00000000) :
            r == 0xb ? s.crcchk : r == 0xc ? UInt32(s.x) : r == 0xd ? UInt32(s.y) : r == 0xe ? UInt32(s.z) :

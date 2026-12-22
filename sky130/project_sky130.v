@@ -23,17 +23,25 @@ module tt_um_jxls_protoweave (
     input  wire       rst_n
 );
 
+  // Reset: asserted asynchronously by rst_n, released on a clock edge through two flip-flops, so that every
+  // register leaves reset in the same clock, whenever rst_n rises (it is not synchronous to clk on the board).
+  reg [1:0] rst_sync;
+  always @(posedge clk or negedge rst_n)
+    if (!rst_n) rst_sync <= 2'b00;
+    else        rst_sync <= {rst_sync[0], 1'b1};
+  wire rst_ni = rst_sync[1];
+
   wire [31:0] m, mdin, dout;
   wire        mwe, men;
   wire [15:0] maddr;
 
   reg [15:0] ein;
-  always @(negedge clk or negedge rst_n)
-    if (!rst_n) ein <= 16'd0;
-    else        ein <= {ui_in, uio_in};
+  always @(negedge clk or negedge rst_ni)
+    if (!rst_ni) ein <= 16'd0;
+    else         ein <= {ui_in, uio_in};
 
   pw_core core (
-      .clk(clk), .rst_n(rst_n),
+      .clk(clk), .rst_n(rst_ni),
       .ui(ui_in), .uio(uio_in), .m(m), .ein(ein),
       .uo(uo_out), .uio_out(uio_out), .uio_oe(uio_oe),
       .mwe(mwe), .maddr(maddr), .mdin(mdin), .men(men)
@@ -45,8 +53,8 @@ module tt_um_jxls_protoweave (
   // IHP read semantics: the output changes only in the clock after a read
   reg        rd_q;
   reg [31:0] hold;
-  always @(posedge clk or negedge rst_n)
-    if (!rst_n) rd_q <= 1'b0;
+  always @(posedge clk or negedge rst_ni)
+    if (!rst_ni) rd_q <= 1'b0;
     else        rd_q <= men & ~mwe;
   always @(posedge clk)
     if (rd_q) hold <= dout;

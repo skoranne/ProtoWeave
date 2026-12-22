@@ -60,7 +60,7 @@ end
     prog = assemble(joinpath(@__DIR__, "..", "programs", "selftest.pws"))
     @testset "memory BIST: March C-, clean SRAM" begin
         sim = PWSim(); run!(sim, 8)
-        @test hread!(sim, 0x487)[1] == 0x00040600
+        @test hread!(sim, 0x487)[1] == 0x00040700
         for bg in (0x00000000, 0x55555555, 0x33333333, 0x0f0f0f0f)
             c0 = sim.cyc
             r = march!(sim; bg)
