@@ -380,7 +380,8 @@ BIST.
   - compiler 90; finance (ITCH, OUCH) 186; LIN, DMX512, MIDI, 1-Wire 787; SPI and I2C targets 290;
     JTAG, SWD, SWO, PS/2 417.
 - **Trace replay.** Every golden-model trace is replayed on the generated Verilog, comparing every output on every
-  clock ([VERIFICATION.md](docs/VERIFICATION.md)): 55 traces, 8.83 M clocks, 0 mismatches on the current RTL.
+  clock ([VERIFICATION.md](docs/VERIFICATION.md)): 55 traces, 8.83 M clocks, 0 mismatches on the current RTL, and
+  83 more traces (31.08 M clocks, 0 mismatches) from the JTAG / SWD / SWO / PS/2 suite.
 
 ### Summary
 
