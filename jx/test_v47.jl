@@ -9,6 +9,7 @@ using .PWC
 include(joinpath(@__DIR__, "peers_serial2.jl"))
 include(joinpath(@__DIR__, "peers_targets.jl"))       # BoardWires
 include(joinpath(@__DIR__, "peers_debug.jl"))         # JtagChain
+include(joinpath(@__DIR__, "peers_generic.jl"))       # GSpiTarget
 using Test, Random
 
 const CLK = 50e6
@@ -52,6 +53,7 @@ l:  $instr pins, $n
 
 # ------------------------------------------------------------------------------------- JTAG at 2 ticks per bit
 const JP = Dict("tck" => "uo0", "tms" => "uo1", "tdi" => "uo2", "tdo" => "ui0")
+const SPIP = Dict("sck" => "uo1", "mosi" => "uo2", "miso" => "ui1", "cs" => "uo3")
 spec(chans...; clk=CLK) = Dict("clock_hz" => clk, "channels" => collect(chans))
 ch(name, proto, pins; kw...) = merge(Dict{String,Any}("name" => name, "protocol" => proto, "pins" => pins),
                                      Dict{String,Any}(string(k) => v for (k, v) in kw))
@@ -178,6 +180,28 @@ end
         append!(got, hdrain!(sim, 0, 6))
     end
     @test got[1:300] == UInt32.(0:299)
+end
+
+@testset "SPI controller with XCHG: mode $mode, $n bits, $(msb ? "MSB" : "LSB") first, SCK $(hz / 1e6) MHz" for
+        mode in 0:3, (n, msb) in ((8, true), (16, true), (8, false), (12, false), (5, true)), hz in (CLK / 8, 1e6)
+    rng = MersenneTwister(100mode + n)
+    tx = [rand(rng, 0:(1 << n) - 1) for _ in 1:6]; back = [rand(rng, 0:(1 << n) - 1) for _ in 1:6]
+    img = compile_spec(spec(ch("s", "spi_ctrl", SPIP; sck_hz=hz, mode=mode, bits=n, bit_order=msb ? "msb" : "lsb", fast=true)))
+    sim = PWSim(); run!(sim, 8)
+    apply_image((a, w) -> hwrite!(sim, a, w), img)
+    t = GSpiTarget(9, 10, 17, 11; mode=mode, n=n, msb=msb, reply=back); push!(sim.peers, t)
+    got = fifo_io(sim, 0)(vcat(UInt32[5], UInt32.(tx)), 6)   # one frame of six words, CS held
+    run!(sim, 400)
+    @test Int.(got) == back                                  # MISO -> RX FIFO, exactly n bits a word
+    @test t.got == tx                                        # TX FIFO -> MOSI
+    hz == CLK / 8 && @test img.channels[1]["rates"][1][3] == CLK / 8
+end
+
+@testset "SPI controller with XCHG: limits" begin
+    @test_throws ErrorException compile_spec(spec(ch("s", "spi_ctrl", SPIP; sck_hz=7e6, fast=true)))     # > clock / 8
+    @test_throws ErrorException compile_spec(spec(ch("s", "spi_ctrl", SPIP; sck_hz=4e6)))                # 4.6 loop: clock / 32
+    old = compile_spec(spec(ch("s", "spi_ctrl", SPIP; sck_hz=1e6)))
+    @test !any(w -> (w >> 27) == 3 && (w >> 11) & 1 == 1, old.programs[1]["words"])
 end
 
 @testset "JTAG with XCHG: 2 ticks per bit, TCK = clock / 8 ($(CLK / 8 / 1e6) MHz), TDO delay $dly clocks" for dly in (0, 2, 5)

@@ -69,8 +69,8 @@ const JP_RTCK = merge(JP, Dict("rtck" => "ui1"))
 const SP = Dict("swclk" => "uo3", "swdio" => "uio6")
 const P_SWCLK, P_SWDIO = 11, 6
 
-function swd_chip(hz; clk=CLK, idle=8, turnaround=1, kw...)
-    sim, img = chip(spec(ch("dbg", "swd_ctrl", SP; swclk_hz=hz, idle_cycles=idle, turnaround=turnaround); clk=clk))
+function swd_chip(hz; clk=CLK, idle=8, turnaround=1, fast=false, kw...)
+    sim, img = chip(spec(ch("dbg", "swd_ctrl", SP; swclk_hz=hz, idle_cycles=idle, turnaround=turnaround, fast=fast); clk=clk))
     t = SwdTarget(P_SWCLK, P_SWDIO; kw...); push!(sim.peers, t)
     return sim, t, SwdHost(fifo_io(sim, 0)), img
 end
@@ -567,6 +567,34 @@ end
     settle!(sim, 0); @test c.trst_resets == 1
     @test tap_path(:IDLE, :IRSHIFT) == [1, 1, 0, 0] && tap_path(:DRPAUSE, :IDLE) == [1, 1, 0] && tap_path(:RESET, :RESET) == Int[]
     @test_throws ErrorException svf_run!(SvfPlayer(h), "PIO (HLX);")
+end
+
+@testset "SWD: fast=true, 2 ticks per bit: SWCLK = clock / 8 ($(CLK / 8 / 1e6) MHz), target output delay $dly clocks" for dly in (1, 3, 5)
+    sim, t, h, img = swd_chip(CLK / 8; fast=true, out_delay=dly)
+    @test swd_connect!(h) == 0x2ba01477
+    @test swd_powerup!(h) == 0xf0000000 && swd_ap_read!(h, 0xfc) == 0x24770011
+    w = rand(MersenneTwister(dly), UInt32, 5)
+    swd_mem_write!(h, 0x20000000, w)
+    @test swd_mem_read!(h, 0x20000000, 5) == w
+    t.wait_n = 2; @test swd_dp_read!(h, 0x0, 0) == 0x2ba01477 && h.waits == 2
+    settle!(sim, 0)
+    @test t.violations == 0 && sim.contention == 0 && minimum(t.periods) == 8
+    @test !t.wdataerr && t.protocol_errors == 0
+end
+
+@testset "SWD: fast=true beyond the bound, with turnaround 3, and at 1 MHz" begin
+    sim, t, h, _ = swd_chip(CLK / 8; swj=false, fast=true, out_delay=6)        # one clock beyond 8 x clkdiv - 3
+    h.io(swd_line_reset_words(), 0)
+    @test swd_xfer!(h, false, true, 0x0).ack != SWD_OK
+    sim, t, h, _ = swd_chip(CLK / 8; swj=false, fast=true, turnaround=3, trn=3)
+    @test swd_connect!(h; swj=false) == 0x2ba01477 && swd_powerup!(h) == 0xf0000000
+    swd_mem_write!(h, 0x20000000, UInt32[0x12345678, 0x9abcdef0])
+    @test swd_mem_read!(h, 0x20000000, 2) == UInt32[0x12345678, 0x9abcdef0]
+    settle!(sim, 0); @test t.violations == 0 && sim.contention == 0
+    sim, t, h, _ = swd_chip(1e6; swj=false, fast=true)
+    @test swd_connect!(h; swj=false) == 0x2ba01477
+    settle!(sim, 0); @test t.violations == 0 && 46 <= minimum(t.periods) <= 50
+    @test_throws ErrorException compile_spec(spec(ch("d", "swd_ctrl", SP; swclk_hz=7e6, fast=true)))
 end
 
 # ------------------------------------------------- SWD: turnaround, multi-drop, overrun detection, dormant

@@ -173,7 +173,8 @@ end
 const SWD_DOC = """ARM Serial Wire Debug controller (ADIv5 SW-DP wire protocol), one SM. pins: swclk (output), swdio (a
 uio pin: driven push-pull by the chip, released in the turnaround and while the target drives).
 params: swclk_hz (4 ticks per SWCLK period: at most clock_hz / 16), idle_cycles=8 (SWCLK cycles with SWDIO low
-after every transaction, 0-32), turnaround=1 (clock periods per turnaround, 1-4: DLCR.TURNROUND + 1).
+after every transaction, 0-32), turnaround=1 (clock periods per turnaround, 1-4: DLCR.TURNROUND + 1), fast=false
+(true: 2 ticks per SWCLK period, at most clock_hz / 8, 6.25 MHz at 50 MHz; this needs no newer silicon).
 The chip runs a whole transaction by itself: request, turnaround, ACK, then the data phase the ACK allows.
 TX FIFO:
   transaction: 1 | request << 1 (the 8 request bits: start, APnDP, RnW, A2, A3, parity, stop, park;
@@ -190,7 +191,7 @@ SWDIO changes while SWCLK is low and is sampled at the rising edge, by both ends
 Helpers: PWC.SwdHost with swd_connect! (JTAG-to-SWD, dormant wake-up, multi-drop TARGETSEL), swd_read!, swd_write!
 (WAIT retries), swd_mem_read!, swd_mem_write!."""
 
-function swd_program(name, q; swclk, swdio, idle=8, trn=1)
+function swd_program(name, q; swclk, swdio, idle=8, trn=1, fast=false)
     0 <= idle <= 32 || error("swd_ctrl: idle_cycles 0..32")
     1 <= trn <= 4 || error("swd_ctrl: turnaround 1..4")
     # a turnaround of trn clock periods: trn - 1 more clocks with SWDIO released, called from a SWCLK-low step
@@ -306,15 +307,17 @@ function swd_program(name, q; swclk, swdio, idle=8, trn=1)
         op!(p, "jmp x--, id side 1 [1]")
     end
     raw!(p, ".wrap")
-    return text(p)
+    # every [1] above is a clock phase held for a second tick: without them a phase is one tick, a period two
+    return fast ? replace(text(p), r" \[1\]" => "") : text(p)
 end
 
 @protocol "swd_ctrl" SWD_DOC function (c::Ctx)
     swclk = pin(c, "swclk"; out=true); swdio = pin(c, "swdio"; out=true)
     swdio < 8 || error("channel '$(c.ch.name)': swd_ctrl swdio must be a uio pin (bidirectional)")
-    q, act, err = divider(c, "swclk_hz", Float64(param(c, "swclk_hz")), 4; tol=Float64(param(c, "tolerance_pct", 5.0)))
+    fast = param(c, "fast", false) == true
+    q, act, err = divider(c, "swclk_hz", Float64(param(c, "swclk_hz")), fast ? 2 : 4; tol=Float64(param(c, "tolerance_pct", 5.0)))
     idle = Int(param(c, "idle_cycles", 8)); trn = Int(param(c, "turnaround", 1))
-    t = swd_program(c.ch.name * "_swd", q; swclk=swclk, swdio=swdio, idle=idle, trn=trn)
+    t = swd_program(c.ch.name * "_swd", q; swclk=swclk, swdio=swdio, idle=idle, trn=trn, fast=fast)
     Gen(programs=[("swd", t, nothing)],
         fifo=Dict("tx" => "transaction: 1 | request << 1 (PWC.swd_request) [| 0x200: data phase whatever the ACK], " *
                           "a write + data low, data high; raw output: (n-1) << 1, then n bits LSB first",
@@ -322,7 +325,7 @@ end
         rates=[("swclk_hz", param(c, "swclk_hz"), act, err)],
         notes=["SWCLK stops low while the chip waits for the host (FIFOs); $idle idle cycles after each transaction; " *
                "turnaround $trn clock period$(trn == 1 ? "" : "s"); " *
-               "the target's SWDIO must be valid $(round(Int, 16q - 3)) clocks after the SWCLK rising edge"])
+               "the target's SWDIO must be valid $(round(Int, (fast ? 8 : 16) * q - 3)) clocks after the SWCLK rising edge"])
 end
 
 # ------------------------------------------------------------------------------------------------------ SWO
