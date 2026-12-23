@@ -141,6 +141,7 @@ execute datapath, docs/ARCHITECTURE.md); the compiler does that arithmetic.
 | `swo_rx` | 1 | swo (input) | baud (up to clock/32) | ARM SWO trace pin, asynchronous encoding: 16 ticks per bit up to clock/64, 8 above; one byte per RX word, whole bytes dropped on overflow; ITM / DWT packets decoded on the host (`PWC.itm_decode`) (Part V) |
 | `ps2_host` | 1 | clk, data (uio, open drain) | | PS/2 host port: frames checked on the chip (start, odd parity, stop, timeouts), a full RX FIFO inhibits the device, commands with request-to-send and acknowledge check (Part V) |
 | `ps2_device` | 1 | clk, data (uio, open drain) | clock_hz (10k-16.7k) | PS/2 keyboard / mouse side: makes the clock, sends bytes, gives way and resends when the host inhibits, clocks commands in and acknowledges them (Part V) |
+| `radio` | 0 | p, n (pads), key (any pin), rx (uio, ui0-4), out (virtual) | carrier_hz, window_clocks, tolerance_pct, key_active, out_carrier, mute, hang, filter, tune | Silicon 4.8, branch `radio/ro-link` ([RADIO.md](RADIO.md)): on/off-keyed carrier from the ring oscillator and a carrier detector. No state machine: `key` is another channel's output, `out` another channel's input |
 
 ### USB, I2C, Ethernet
 

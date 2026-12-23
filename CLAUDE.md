@@ -30,6 +30,7 @@ julia --project=<env> jx/test_finance.jl       # ITCH / OUCH
 julia --project=<env> jx/test_fix.jl           # FIX (fix_rx, fix_tx, host session layer)
 julia --project=<env> jx/test_soup.jl          # SoupBinTCP framing and heartbeats
 julia --project=<env> jx/test_time.jl          # IRIG-B time code, heartbeat / watchdog
+julia --project=<env> jx/test_radio.jl         # radio mode: oscillator, detector, two chips over a modelled air
 julia --project=<env> jx/test_matrix.jl        # conformance sweep, 3-5 min; REWRITES docs/protocol_matrix.json and
                                                #   the tables in docs/PROTOCOLS.md (--tables: only rewrite tables)
 julia jx/learn/test_lpe.jl                     # stand-alone learned-engine study (I2C, CAN, USB LS)
@@ -108,11 +109,16 @@ asynchronously and released on a clock edge).
 - `jx/learn/lpe.jl`: the learned protocol engine. `jx/learn/` also has its stand-alone study and host search.
 - `jx/pw_bist.jl`: March C- memory BIST with a bad-block map, a go/no-go MISR signature, QMAP quarter remap and
   FENCE (holds an SM stopped).
+- `jx/pw_radio.jl` (branch `radio/ro-link`, silicon 4.8, `docs/RADIO.md`): on/off-keyed carrier from a ring oscillator
+  and a carrier detector. The oscillator itself is `src/pw_ro.v`, hand-instantiated cells in a loop (the one part not
+  generated from Julia); the core gets its output as the inputs `ro` / `roe` and passes `ro` to the pads
+  combinationally. `PWSim` models it in continuous time (`sim.t`, `ro_speed`), and `pair!` steps two chips with
+  different clocks together.
 
 **Host interface.** Everything is configured over a bit-level SPI target (`Host`) on `ui[7:5]` / `uo[7]`. Host
 writes to an SM are held in one pending slot and applied when that SM comes round. Address map: `0x000-0x3FF`
 program memory, `0x400-0x43F` SM registers, `0x480-0x495` globals, lane and coprocessor, `0x496-0x49F` reserved,
-`0x4A0-0x4AF` learned engine, `0x4B0+` BIST. Pins are one 32-entry space: 0-7 `uio`, 8-15 `uo`, 16-23 `ui`, 24-31 virtual. Full register map and ISA:
+`0x4A0-0x4AF` learned engine, `0x4B0+` BIST, `0x4C0+` radio. Pins are one 32-entry space: 0-7 `uio`, 8-15 `uo`, 16-23 `ui`, 24-31 virtual. Full register map and ISA:
 `docs/ARCHITECTURE.md`, `docs/DATASHEET.md`, `docs/ISA.md`.
 
 **Test structure.** `jx/pw_sim.jl` (`PWSim`) wraps `pw_step` with the SRAM model, wired-bus resolution with

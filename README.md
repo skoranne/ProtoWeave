@@ -265,7 +265,7 @@ GitHub action.
 [FORMAL.md](docs/FORMAL.md) · [LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md) ·
 [COPROCESSORS.md](docs/COPROCESSORS.md) · [DFT.md](docs/DFT.md) · [POWER.md](docs/POWER.md) ·
 [FINANCE.md](docs/FINANCE.md) · [FIX.md](docs/FIX.md) · [TIMECODE.md](docs/TIMECODE.md) · [ETHERNET_TUTORIAL.md](docs/ETHERNET_TUTORIAL.md) ·
-[OPERATOR_SHARING.md](docs/OPERATOR_SHARING.md) · [info.md](docs/info.md) (Tiny Tapeout page)
+[RADIO.md](docs/RADIO.md) · [OPERATOR_SHARING.md](docs/OPERATOR_SHARING.md) · [info.md](docs/info.md) (Tiny Tapeout page)
 
 Side studies that are not the submission: `sky130/` (the same core through the JuliaXLS physical flow on SKY130),
 `lsyn/` (frozen RTL snapshots as a synthesis benchmark), `tools/timing/` (predicting post-route timing from the RTL).

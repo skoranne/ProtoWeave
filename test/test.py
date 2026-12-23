@@ -596,3 +596,88 @@ async def test_lane_eth10_loopback(dut):
     assert got == frame + fcs, got.hex()
     act = [v for v in trace if v]                      # TD- = !TD+ throughout the frame, then TP_IDL (TD+ high)
     assert set(act) <= {1, 2}, set(act)
+
+
+# Radio mode (docs/RADIO.md). RTL only: the ring oscillator has a behavioural model there (src/pw_ro.v under SIM);
+# in the gate-level netlist it is a loop of cells whose functional models have no delay, and switching it on would
+# hold the simulator at one time step. The gate-level run still checks that the loop is quiet while it is off:
+# every other test passes with it in the netlist.
+@cocotb.test(skip=os.environ.get("GATES") == "yes")
+async def test_radio(dut):
+    from cocotb.triggers import Timer, ValueChange
+    from cocotb.utils import get_sim_time
+    import pwradio as R
+    b = Board(dut)
+    await b.start()
+    assert (await b.read(pwhost.g_addr("version")))[0] == 0x00040800
+    # tune to 13.56 MHz: the detector counts the oscillator against the clock
+    wexp, w = 5, 16 << 5
+    await b.write(R.RF_WIN, [wexp])
+    await b.write(R.RF_CTRL, [R.OSC | R.SRC_RO])
+    t = R.Tuner(13.56e6)
+    while t.tune is not None:
+        await b.write(R.RF_TUNE, [t.tune])
+        await ClockCycles(dut.clk, 2 * w + 64)
+        t.feed(R.stat((await b.read(R.RF_STAT))[0])["cnt"] * 50e6 / (2 * w))
+    tune, hz = t.best
+    dut._log.info(f"radio: TUNE {tune}, measured {hz / 1e6:.3f} MHz")
+    assert abs(hz / 13.56e6 - 1) < 0.02
+    await b.write(R.RF_TUNE, [tune])
+    # the carrier on pads uio2 / uio3, continuous: the pad is the oscillator (not a sample of it at 50 MHz)
+    await b.write(R.RF_PINS, [2 | (3 << 4)])
+    await b.write(R.RF_CTRL, [R.OSC | R.TX | R.CW | R.N_EN])
+    await ClockCycles(dut.clk, 40)
+    assert u(dut.uio_oe) & 0x0C == 0x0C
+    edges, bad = [], 0
+
+    async def watch():
+        nonlocal bad
+        prev = u(dut.uio_out) >> 2 & 1
+        while True:
+            await ValueChange(dut.uio_out)
+            v = u(dut.uio_out)
+            bad += (v >> 2 & 1) == (v >> 3 & 1)             # N is the complement of P
+            if (v >> 2 & 1) != prev:
+                prev = v >> 2 & 1
+                edges.append(get_sim_time("ps"))
+    wt = cocotb.start_soon(watch())
+    await Timer(20, unit="us")
+    wt.cancel()
+    periods = [edges[k + 2] - edges[k] for k in range(len(edges) - 2)]
+    f_pad = 1e12 / (sum(periods) / len(periods))
+    dut._log.info(f"radio: carrier on the pad {f_pad / 1e6:.3f} MHz, {len(edges)} edges in 20 us")
+    assert abs(f_pad / hz - 1) < 0.01 and max(periods) - min(periods) <= 2 and bad == 0
+    await b.write(R.RF_CTRL, [R.OSC | R.TX | R.N_EN])           # keyed by pin 0, which is low: both pads low
+    await ClockCycles(dut.clk, 40)
+    assert u(dut.uio_out) & 0x0C == 0x00
+    # a wire from pad uio2 to input ui0, as an antenna would be (not clocked), and a UART through it: SM0's line
+    # (pin 8) keys the carrier, the detector's result on virtual pin 25 is SM1's input; MUTE off, so the chip
+    # receives itself
+    async def wire():
+        while True:
+            await ValueChange(dut.uio_out)
+            lv = u(dut.uio_out) >> 2 & 1
+            b.peer_ui = (b.peer_ui & ~1) | lv
+            dut.ui_in.value = (b.host_ui & 0xE0) | (b.peer_ui & 0x1F)
+    cocotb.start_soon(wire())
+    with open(os.path.join(PROG_DIR, "uart_rx.pws")) as fh:
+        rxp = pwasm.assemble(fh.read().replace(".define RX ui0", ".define RX v1"), {}, "uart_rx_radio")
+    await b.load(program("uart_tx"), 0)
+    await b.load(rxp, 1, start=False)
+    for addr, words in R.link(13.56e6, p=2, n=3, key=8, rx=8, v=1, mute=False):
+        await b.write(addr, words)
+    await ClockCycles(dut.clk, 200)
+    await b.write(pwhost.sm_addr(1, "ctrl"), [0x1])
+    msg = list(b"RO\x00\xa5")
+    await b.push(0, msg)
+    got = []
+    for _ in range(40):
+        await ClockCycles(dut.clk, 1000)
+        _, n = await b.fstat(1)
+        if n:
+            got += [w >> 8 for w in await b.pop(1, n)]
+        if len(got) >= len(msg):
+            break
+    assert got == msg, got
+    st = R.stat((await b.read(R.RF_STAT))[0])
+    assert st["seen"] and not st["key"]

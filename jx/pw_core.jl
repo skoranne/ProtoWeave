@@ -149,6 +149,7 @@ end
 include(joinpath(@__DIR__, "pw_cop.jl"))          # coprocessor: vector multiply-accumulate mod 2^32 (linear HE)
 include(joinpath(@__DIR__, "learn", "lpe.jl"))    # learned protocol engine (docs/LEARNED_PROTOCOLS.md)
 include(joinpath(@__DIR__, "pw_bist.jl"))         # built-in self-test and repair (docs/DFT.md)
+include(joinpath(@__DIR__, "pw_radio.jl"))        # radio mode: ring-oscillator carrier, carrier detector (docs/RADIO.md)
 
 struct Top
     sm::NTuple{NSM,SM} # the ring: sm[1] is the head (SM number `slot`), sm[k] is SM (slot + k - 1) mod NSM
@@ -172,6 +173,7 @@ struct Top
     lpe::Lpe
     bist::Bist
     q3::UInt8          # physical SRAM quarter of the SM in the fetch slot (QMAP, loaded one clock ahead)
+    radio::Radio
 end
 
 struct TopIn
@@ -179,6 +181,8 @@ struct TopIn
     uio::UInt8
     m::UInt32          # program SRAM read data
     ein::UInt16        # {ui_in, uio_in} sampled at the previous falling clock edge (project.v)
+    ro::Bool           # ring oscillator output (project.v), asynchronous: it reaches the pads combinationally
+    roe::Bool          # the same, sampled at the previous falling clock edge (project.v)
 end
 
 struct TopOut
@@ -190,16 +194,19 @@ struct TopOut
     mdin::UInt32       # SRAM write data (shared)
     men::Bool          # program SRAM enable: off in a clock with no access the core will use (the macro then draws
                        # no access power and holds its output)
+    ro_en::Bool        # ring oscillator enable (from a flip-flop)
+    ro_tune::UInt8     # ring length
 end
 
 # ------------------------------------------------------------------------------------------------------------------
 # Constants and reset
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
-const PW_VERSION = 0x00040700          # 4.7: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
+const PW_VERSION = 0x00040800          # 4.8: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
                                        # multiply-accumulate coprocessor, learned protocol engine, BIST and repair,
                                        # SRAM enable gating; XCHG (OUT that also shifts in), RX FIFO level in
-                                       # the RX read word; lane RX done / CRC-good flags one clock after the frame end
+                                       # the RX read word; lane RX done / CRC-good flags one clock after the frame end;
+                                       # 4.8: radio mode (ring-oscillator carrier, carrier detector)
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -217,7 +224,7 @@ loom_reset() = Loom(0x00000000, 0x00000000, 0x00000000, 0x00000000, 0x00000000, 
                     0x00000000, false, false, 0x0000, 0x00000000, 0x0000, 0x0000, false, false, 0x00, 0x0000, false)
 top_reset() = Top((sm_reset(), sm_reset(), sm_reset(), sm_reset()), 0x00, 0x00000000, 0xffffffff, 0x1f, host_reset(), 0x0000, 0x0000, 0x0000, 0x0000,
                   0x00000000, 0x00,
-                  0x00, 0x00000000, loom_reset(), cop_reset(), lpe_reset(), bist_reset(), 0x02)
+                  0x00, 0x00000000, loom_reset(), cop_reset(), lpe_reset(), bist_reset(), 0x02, radio_reset())
 
 # ------------------------------------------------------------------------------------------------------------------
 # Bit helpers
@@ -1021,6 +1028,7 @@ function pw_step(s::Top, i::TopIn)
             gr <= 0x12 ? loom_read(s.loom, UInt8(gr)) : cop_read(s.cop, gr)
     rdata = is_glob(hra) ? gread : is_lpe(hra) ? UInt32(lpe_read(s.lpe, UInt8(hra & 0x000f))) :
             is_bist(hra) ? bist_read(s.bist, hra & 0x000f) :
+            is_radio(hra) ? radio_read(s.radio, hra & 0x000f) :
             (is_imem(hra) || is_smreg(hra)) ? rbuf : 0x00000000
     tsh = hr ? rdata : tsh
     if hr                                                  # an RX FIFO word is popped only once it is clocked out
@@ -1088,7 +1096,7 @@ function pw_step(s::Top, i::TopIn)
     men = need3 || imr || wr || lm.rd || lm.wr || gl || gh
 
     # ---- pending host state: new host events (at most one per SPI word) are applied from the next cycle on ----
-    hwp = hw && !is_glob(hwa) && !is_lpe(hwa) && !is_bist(hwa)
+    hwp = hw && !is_glob(hwa) && !is_lpe(hwa) && !is_bist(hwa) && !is_radio(hwa)
     npw = hwp ? true : (pw && !(hsel || imw))
     npwa = hwp ? hwa : pwa
     npwd = hwp ? hwd : pwd
@@ -1109,20 +1117,27 @@ function pw_step(s::Top, i::TopIn)
     pout = (pout & ~o.pm) | (o.pv & o.pm)
     poe = (poe & ~o.dm) | (o.dv & o.dm)
     pout = pout & PIN_WRITABLE
+    rv = radio_vpin(s.radio)                              # the carrier detector's result on its virtual pin
+    pout = (pout & ~rv[1]) | rv[2]
     poe8 = UInt8(poe & 0x000000ff)
 
     # ---- outputs (pad outputs are registered: they come from the current state) ----
-    po = pad_out(s)
+    pw0 = pad_word(s)
+    po = pad_out(s, pw0, i.ro)
     uo = po[1]; uio_out = po[2]; uio_oe = po[3]
+    # radio: the key is a pin as it leaves the core (before the carrier replaces it on its own pads)
+    nradio = radio_step(s.radio, s.s2, s.e2, i.ro, i.roe, bit(pw0[1], s.radio.kpin), hw && is_radio(hwa),
+                        hwa & 0x000f, hwd)
 
     nhst = Host(sck, phase, bitc, cmd, addr, sh, tsh, rbuf, rcap, ppop, npw, npwa, npwd, npr, npra, npp)
     ns = Top(ring, (slot + 0x01) & 0x03, i.m, ~i.m, UInt8(i.m & 0x0000001f), nhst, (UInt16(i.ui) << 8) | UInt16(i.uio), s.s1, i.ein, s.e1, pout,
-             poe8, od, s.time + 0x00000001, nloom, ncop, nlpe, nbist, nq3)
-    return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin, men)
+             poe8, od, s.time + 0x00000001, nloom, ncop, nlpe, nbist, nq3, nradio)
+    return ns, TopOut(uo, uio_out, uio_oe, mwe, maddr, mdin, men, s.radio.run, s.radio.tune)
 end
 
-# Pad outputs from the state. While the lane transmits it drives its P (and N) pins, overriding the state machines.
-function pad_out(s::Top)
+# The 32-pin output word and the output enables of pins 0-7, from the state. While the lane transmits it drives its
+# P (and N) pins, overriding the state machines.
+function pad_word(s::Top)
     l = s.loom
     lact = l.tst >= 0x02
     ppin = UInt8(l.pinsel & 0x0000001f); npin = UInt8((l.pinsel >> 5) & 0x0000001f); nen = bit(l.pinsel, 10)
@@ -1135,12 +1150,23 @@ function pad_out(s::Top)
     lv = (ld[2] ? 0x00000001 << lpa : 0x00000000) | (ld[4] ? 0x00000001 << lpb : 0x00000000)
     padout = (((s.pout & ~ovm) | (ovv & ovm)) & ~lm) | (lv & lm)
     padoe = s.poe | ((lact && bit(l.pinsel, 11)) ? UInt8(ovm & 0x000000ff) : 0x00) | UInt8(lm & 0x000000ff)
+    return padout, padoe
+end
+
+# Pad outputs. `ro` is the ring oscillator (an input of this clock, not a register): on the radio's pads it replaces
+# the pin word while the key is on, and those pads are low while it is off.
+function pad_out(s::Top, w::Tuple{UInt32,UInt8}, ro::Bool)
+    rp = radio_pads(s.radio)
+    rm = rp[1] | rp[2]
+    padout = (w[1] & ~rm) | ((rp[3] && ro) ? rp[1] : 0x00000000) | ((rp[3] && !ro) ? rp[2] : 0x00000000)
+    padoe = w[2] | UInt8(rm & 0x000000ff)
     p8 = UInt8(padout & 0x000000ff)
     uio_out = p8 & ~s.od
     uio_oe = (padoe & ~s.od) | (~p8 & s.od)
     uo = UInt8((padout >> 8) & 0x0000007f) | (bit(s.host.tsh, 31) ? 0x80 : 0x00)
     return uo, uio_out, uio_oe
 end
+pad_out(s::Top, ro::Bool=true) = pad_out(s, pad_word(s), ro)
 
 @inline sm_halt(n::SM) = SM(false, false, n.stalled, n.pc, n.dly, n.divcnt, n.divacc, n.x, n.y, n.z, n.isr, n.isrc,
                             n.osr, n.osrc, n.crc, n.fz, n.fc, n.tx, n.rx, n.divint, n.divfrac, n.pinctrl, n.wrap,

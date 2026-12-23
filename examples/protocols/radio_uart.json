@@ -1,0 +1,7 @@
+{ "clock_hz": 50000000,
+  "channels": [
+    {"name": "air", "protocol": "radio", "pins": {"p": "uio0", "n": "uio1", "key": "v6", "rx": "ui0", "out": "v2"},
+     "carrier_hz": 13560000},
+    {"name": "t", "protocol": "uart_tx", "pins": {"tx": "v6"}, "baud": 115200},
+    {"name": "r", "protocol": "uart_rx", "pins": {"rx": "v2"}, "baud": 115200}
+  ] }
