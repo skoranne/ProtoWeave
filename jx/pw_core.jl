@@ -202,11 +202,12 @@ end
 # Constants and reset
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
-const PW_VERSION = 0x00040800          # 4.8: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
+const PW_VERSION = 0x00040900          # 4.9: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
                                        # multiply-accumulate coprocessor, learned protocol engine, BIST and repair,
                                        # SRAM enable gating; XCHG (OUT that also shifts in), RX FIFO level in
                                        # the RX read word; lane RX done / CRC-good flags one clock after the frame end;
-                                       # 4.8: radio mode (ring-oscillator carrier, carrier detector)
+                                       # 4.8: radio mode (ring-oscillator carrier, carrier detector);
+                                       # 4.9: four defects of 4.8 fixed (docs/VERIFICATION.md, section 6)
 
 const WRAP_RESET = 0xFF00                                     # wrap_top 255, wrap_bottom 0
 const SHIFTCTRL_RESET = 0x0003                                # shift right, thresholds 16 (field 0)
@@ -756,11 +757,12 @@ function loom_step(l::Loom, pins::UInt32, epins::UInt32, m::UInt32, id3::UInt8, 
     # registers through a few gates (they used to depend on this clock's receive decode, the longest path on the
     # chip). A word completed in this clock is written in a later slot of its quarter (every 4 clocks).
     mine_r = UInt8((l.raddr >> 8) & 0x0003) == id3
-    wreq = (l.rqv || (l.rfin && !l.ract)) && mine_r && free
-    full = l.raddr >= l.rlim
+    wpend = l.rqv || (l.rfin && !l.ract)
+    wreq = wpend && mine_r && free
+    full = l.raddr >= l.rlim                             # past the buffer: the word is dropped, which needs no slot
     wdata = l.rqv ? l.rq : l.rw                          # the last, partial word was right-aligned at the frame end
     mwr = wreq && !full
-    if wreq
+    if wreq || (wpend && full)
         rovf = rovf || full
         if l.rqv
             rqv = false
@@ -904,7 +906,7 @@ function sm_write(s::SM, r::UInt16, v::UInt32)
         en = bit(v, 0)
         if bit(v, 1)                                # restart at pc = v[15:8]
             pc = UInt8((v >> 8) & 0x000000ff); valid = false; dly = 0x00; stalled = false
-            isrc = 0x00; osrc = 0x10; divcnt = 0x0000; divacc = 0x00
+            isr = 0x0000; isrc = 0x00; osrc = 0x10; divcnt = 0x0000; divacc = 0x00
         end
         if bit(v, 2)
             tx = fifo_update(tx, false, 0x0000, false, true)
@@ -1032,7 +1034,9 @@ function pw_step(s::Top, i::TopIn)
             (is_imem(hra) || is_smreg(hra)) ? rbuf : 0x00000000
     tsh = hr ? rdata : tsh
     if hr                                                  # an RX FIFO word is popped only once it is clocked out
-        ppop = (is_smreg(hra) && (hra & 0x000f) == 0x0006) ? 0x04 | UInt8((hra >> 4) & 0x0003) : 0x00
+        # ... and only if the word sent is one (level != 0): a word pushed after an empty FIFO was read stays in it
+        ppop = (is_smreg(hra) && (hra & 0x000f) == 0x0006 && (rbuf & 0x00070000) != 0x00000000) ?
+               0x04 | UInt8((hra >> 4) & 0x0003) : 0x00
     end
 
     # ---- program SRAM port: the fetch for SM slot+2, or a host access to that SM's program while it is stopped ----
@@ -1096,7 +1100,8 @@ function pw_step(s::Top, i::TopIn)
     men = need3 || imr || wr || lm.rd || lm.wr || gl || gh
 
     # ---- pending host state: new host events (at most one per SPI word) are applied from the next cycle on ----
-    hwp = hw && !is_glob(hwa) && !is_lpe(hwa) && !is_bist(hwa) && !is_radio(hwa)
+    # only addresses that an SM will serve: a write to an unmapped one would wait for ever and hold up the SM reads
+    hwp = hw && (is_imem(hwa) || is_smreg(hwa))
     npw = hwp ? true : (pw && !(hsel || imw))
     npwa = hwp ? hwa : pwa
     npwd = hwp ? hwd : pwd

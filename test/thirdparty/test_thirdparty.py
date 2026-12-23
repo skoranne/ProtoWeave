@@ -71,10 +71,12 @@ class Host:
         await self.write(0x400 + 16 * sm + TXF, [w], inc=False)
 
     async def pop(self, sm, n, rounds=400):
+        """n words, polling the FIFO itself: a read word with level 0 (bits [18:16]) is none. Version 4.8 lost words here."""
         got = []
         for _ in range(rounds):
-            if (await self.read(0x400 + 16 * sm + FST)) >> 8 & 0xFF:                     # the level first: see pop_by_level
-                got.append((await self.read(0x400 + 16 * sm + RXF, inc=False)) & 0xFFFF)
+            w = await self.read(0x400 + 16 * sm + RXF, inc=False)
+            if (w >> 16) & 7:
+                got.append(w & 0xFFFF)
             if len(got) == n:
                 return got
         raise AssertionError(f"SM{sm}: {len(got)} of {n} words: {got}")

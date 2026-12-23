@@ -16,7 +16,12 @@ function lane_config(c::Ctx; defaults=Dict{String,Any}())
     u = Int(round(u))
     crc = P("crc", Dict{String,Any}())
     C(k, d) = get(crc, k, d)
-    timing = Int(P("rx_timing", code == "manchester" ? 3u : u))
+    # 8-bit field. Manchester accepts an edge from 3/4 of a bit (3u half-clocks) on; 255 still falls between the two
+    # edges up to u = 127. NRZ samples u half-clocks after an edge: 255 is as good as 256.
+    code == "manchester" && u > 127 && !haskey(c.ch.params, "rx_timing") &&
+        error("channel '$(c.ch.name)': Manchester reception works up to 127 clocks per half-bit, not $u (give rx_timing for transmit only)")
+    timing = Int(P("rx_timing", min(255, code == "manchester" ? 3u : u)))
+    1 <= timing <= 255 || error("channel '$(c.ch.name)': rx_timing 1..255")
     mode = UInt32(LINE_CODES[code]) | UInt32(P("invert", false) == true) << 2 | UInt32(P("stuffing", false) == true) << 3 |
            UInt32(C("tx_append", !isempty(crc)) == true) << 4 | UInt32(C("bytes", 4) & 7) << 5 |
            UInt32(C("tx_skip_bytes", 0)) << 8 | UInt32(C("rx_skip_bytes", 0)) << 12 | UInt32(u - 1) << 16 |

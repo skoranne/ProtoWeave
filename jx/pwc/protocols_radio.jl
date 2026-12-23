@@ -51,7 +51,8 @@ to chip)."""
     end
     hw = Any[(0x4c2, UInt32[pins, UInt32(wexp) | (UInt32(hang) << 4), UInt32(lo) | (UInt32(hi) << 16)])]
     if haskey(c.ch.params, "tune")
-        push!(hw, (0x4c1, UInt32[Int(param(c, "tune"))]))
+        tune = Int(param(c, "tune")); 0 <= tune <= 255 || error("channel '$(c.ch.name)': tune 0..255")
+        push!(hw, (0x4c1, UInt32[tune]))
     else
         push!(notes, "TUNE is not in the image: tune the oscillator to the carrier first (it stays as it is)")
     end

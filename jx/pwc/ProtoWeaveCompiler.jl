@@ -35,12 +35,29 @@ can_drive(p) = p <= 14 || p >= 24              # uio, uo0-6, virtual (uo7 is the
 can_read(p) = p <= 20 || p >= 24               # uio, uo (read back), ui0-4, virtual (ui5-7 are the host port)
 
 # --------------------------------------------------------------------------------------------------- spec / channel
+"Channel parameters that remember which of them a generator looked at, so that a misspelled one is an error."
+struct Params <: AbstractDict{String,Any}
+    d::Dict{String,Any}
+    seen::Set{String}
+end
+Params(d::AbstractDict) = Params(Dict{String,Any}(string(k) => v for (k, v) in d), Set{String}())
+Base.convert(::Type{Params}, d::AbstractDict) = Params(d)
+Base.convert(::Type{Params}, p::Params) = p
+Base.getindex(p::Params, k) = (push!(p.seen, string(k)); p.d[k])
+Base.haskey(p::Params, k) = (push!(p.seen, string(k)); haskey(p.d, k))
+Base.get(p::Params, k, default) = (push!(p.seen, string(k)); get(p.d, k, default))
+Base.iterate(p::Params, st...) = iterate(p.d, st...)
+Base.length(p::Params) = length(p.d)
+Base.copy(p::Params) = Params(copy(p.d), p.seen)                          # a derived channel reports to the same set
+Base.merge(p::Params, d::AbstractDict) = Params(merge(p.d, d), p.seen)
+Base.merge(d::Dict{String,Any}, p::Params) = Params(merge(d, p.d), p.seen)
+
 struct Channel
     name::String
     protocol::String
     sm::Vector{Int}                # requested SMs for the channel's programs, in order (may be empty)
     pins::Dict{String,Int}
-    params::Dict{String,Any}
+    params::Params
 end
 
 """What a protocol generator returns: SM programs, lane registers, buffers, host-side formats, notes."""
@@ -211,6 +228,9 @@ function compile_spec(spec::AbstractDict)
         haskey(REGISTRY, ch.protocol) || error("channel '$(ch.name)': unknown protocol '$(ch.protocol)'; known: " *
                                                join(protocols(), ", "))
         push!(gens, (ch, REGISTRY[ch.protocol](Ctx(clk, ch))))
+        unknown = sort([k for k in keys(ch.params.d) if !(k in ch.params.seen)])
+        isempty(unknown) || error("channel '$(ch.name)' ($(ch.protocol)): unknown parameter(s) " * join(unknown, ", "))
+        all(s -> 0 <= s <= 3, ch.sm) || error("channel '$(ch.name)': sm must be 0..3")
     end
     # ---- state machine allocation: lane buffers first, then explicit requests, then the free SMs in order
     used = Dict{Int,String}()
@@ -253,6 +273,10 @@ function compile_spec(spec::AbstractDict)
     # ---- pin ownership (virtual pins may be shared on purpose: a loopback between two channels)
     owner = Dict{Int,String}()
     for (ch, g) in gens
+        for p in unique(values(ch.pins))
+            roles = sort([r for (r, q) in ch.pins if q == p])
+            p < 24 && length(roles) > 1 && push!(img.warnings, "pin $(pin_name(p)) used twice by '$(ch.name)': " * join(roles, ", "))
+        end
         for (role, p) in ch.pins
             if haskey(owner, p) && owner[p] != ch.name && p < 24
                 push!(img.warnings, "pin $(pin_name(p)) used by '$(owner[p])' and '$(ch.name)'")
@@ -281,7 +305,10 @@ end
 function image_writes(img::ChipImage, gens)
     w = Any[]
     sm_addr(sm, r) = 0x400 + 16sm + r
-    push!(w, (0x486, UInt32[0]))                                   # SMEN = 0: stop everything
+    push!(w, (0x486, UInt32[0]))                                   # SMEN = 0: stop everything, also what an
+    push!(w, (0x48f, UInt32[0xc0000000]))                          # earlier image left running: the lane (abort),
+    push!(w, (0x4a0, UInt32[0]))                                   # the learned engine
+    push!(w, (0x4c0, UInt32[0]))                                   # and the radio
     for p in img.programs
         s = p["sm"]; r = p["regs"]
         push!(w, (sm_addr(s, 0), UInt32[0]))

@@ -609,7 +609,7 @@ async def test_radio(dut):
     import pwradio as R
     b = Board(dut)
     await b.start()
-    assert (await b.read(pwhost.g_addr("version")))[0] == 0x00040800
+    assert (await b.read(pwhost.g_addr("version")))[0] == 0x00040900
     # tune to 13.56 MHz: the detector counts the oscillator against the clock
     wexp, w = 5, 16 << 5
     await b.write(R.RF_WIN, [wexp])

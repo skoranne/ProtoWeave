@@ -49,7 +49,7 @@ framing_error(sim) = (hread!(sim, G_PINOUT)[1] >> 24) & 1 == 1          # uart_r
 @testset "radio mode" begin
     @testset "registers" begin
         sim = chip()
-        @test hread!(sim, 0x487)[1] == 0x00040800
+        @test hread!(sim, 0x487)[1] == 0x00040900
         @test all(==(0), hread!(sim, RF_CTRL, 6))
         hwrite!(sim, RF_CTRL, [0x3ff, 0xa5, 0x0075_1e_c3, 0x35, 0x1234_0abc])
         @test hread!(sim, RF_CTRL, 5) == [0x3ff, 0xa5, 0x0075_1e_c3, 0x35, 0x1234_0abc]
