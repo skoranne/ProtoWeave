@@ -70,7 +70,7 @@ function host_spi_conformance(; frames::Int=3000, seed::Int=7)
     cmds = (0x02, 0x12, 0x0b, 0x1b)
     function clock!(ui::UInt8)
         h = s.host
-        ns, _ = pw_step(s, TopIn(ui, 0x00, UInt32(rnd() & 0xffffffff), UInt16(ui) << 8))
+        ns, _ = pw_step(s, TopIn(ui, 0x00, UInt32(rnd() & 0xffffffff), UInt16(ui) << 8, true, true))
         cs = (s.s2 >> 15) & 1; sk = (s.s2 >> 14) & 1                  # the pins the machine sees (two-stage synchroniser)
         c = ns.host.cmd
         ms = packs(sys, :sck_q => h.sck_q, :phase => h.phase, :bitc => h.bitc, :isread => (h.cmd == 0x0b || h.cmd == 0x1b))

@@ -139,11 +139,13 @@ end
     end
     @testset "SMEN phase reset of a running machine never executes a skipped fetch" begin
         old = MEN_X[]; MEN_X[] = true                                 # a disabled SRAM returns garbage
-        for div in (3, 7), d in 0:13
-            sim = sm_run(".clkdiv $div\n set x, 0\nl: add x, 1\n jmp l", 100)
-            run!(sim, d); hwrite!(sim, G_SMEN, [0x101]); run!(sim, 400); a = reg(sim, R_X); run!(sim, 8 * 4 * div); b = reg(sim, R_X)
-            @test 0 < a < 400 && 0 < b - a < 60 && (reg(sim, R_CTRL) >> 8) & 0xff in (1, 2)
+        function after(garbage, div, d)
+            MEN_X[] = garbage
+            sim = sm_run(".clkdiv $div\n set x, 0\nl: add x, 1\n add y, 3\n add z, 5\n jmp l", 100)
+            run!(sim, d); hwrite!(sim, G_SMEN, [0x101]); run!(sim, 8 * 4 * div + 13); s = sim.s; k = findfirst(m -> m.en, s.sm)
+            return [(m.pc, m.x, m.y, m.z, m.en) for m in s.sm], s.slot, k
         end
+        for div in (2, 3, 7), d in 0:4div; @test after(true, div, d) == after(false, div, d); end
         MEN_X[] = old
     end
     @testset "lane: invert, stuffing error, aborts" begin

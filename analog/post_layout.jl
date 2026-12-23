@@ -49,7 +49,7 @@ function chain(inst)
     end
     fw = walk(["osc.obuf"], i -> [j for (a, n) in inst[i][2] if isout(a) for j in get(ld, n, String[])])
     bk = walk([drv[p] for p in PORTS], i -> [drv[n] for (a, n) in inst[i][2] if !isout(a) && haskey(drv, n)])
-    return union(intersect(fw, bk), Set(i for i in keys(inst) if startswith(i, "osc.")))
+    return union(intersect(fw, bk), Set(i for i in keys(inst) if startswith(i, "osc.") && !startswith(i, "osc.iso")))
 end
 "RC of the nets in `want`: net => (caps [(node, F)], res [(a, b, ohm)]); nodes are 'instance:PIN', 'port' or 'net:k'."
 function read_spef(path, want)

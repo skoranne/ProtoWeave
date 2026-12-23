@@ -52,9 +52,21 @@ module pw_ro (
   wire [BASE:0] b;          // the fixed part
   wire [8:0]    n;          // n[k]: input of segment k; n[8] closes the loop
 
-  (* keep *) sg13cmos5l_nand2_1 gate (.A(en), .B(n[8]), .Y(b[0]));
-
   genvar i, k;
+  // The controls come from flip-flops anywhere on the die. These buffers are ordinary cells to the resizer, so it can
+  // repair the long wires up to them; the ring's cells and nets, `len` and `ltune` among them, are off limits to it
+  // (RSZ_DONT_TOUCH_RX in src/config.json). Without them it fails when a long wire ends on a ring cell.
+  wire       len;
+  wire [7:0] ltune;
+  (* keep *) sg13cmos5l_buf_4 iso_en (.A(en), .X(len));
+  generate
+    for (k = 0; k < 8; k = k + 1) begin : iso
+      (* keep *) sg13cmos5l_buf_4 b (.A(tune[k]), .X(ltune[k]));
+    end
+  endgenerate
+
+  (* keep *) sg13cmos5l_nand2_1 gate (.A(len), .B(n[8]), .Y(b[0]));
+
   generate
     for (i = 0; i < BASE; i = i + 1) begin : fix
       (* keep *) sg13cmos5l_dlygate4sd3_1 d (.A(b[i]), .X(b[i+1]));
@@ -65,7 +77,7 @@ module pw_ro (
       for (i = 0; i < (1 << k); i = i + 1) begin : u
         (* keep *) sg13cmos5l_dlygate4sd3_1 d (.A(c[i]), .X(c[i+1]));
       end
-      (* keep *) sg13cmos5l_mux2_1 m (.A0(n[k]), .A1(c[1<<k]), .S(tune[k]), .X(n[k+1]));
+      (* keep *) sg13cmos5l_mux2_1 m (.A0(n[k]), .A1(c[1<<k]), .S(ltune[k]), .X(n[k+1]));
     end
   endgenerate
   assign n[0] = b[BASE];
