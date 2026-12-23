@@ -1,0 +1,7 @@
+{ "clock_hz": 50000000,
+  "channels": [
+    {"name": "time_out", "protocol": "irig_b_tx", "pins": {"line": "uo4"}},
+    {"name": "time_in", "protocol": "irig_b_rx", "pins": {"line": "ui2"}},
+    {"name": "beat", "protocol": "heartbeat_tx", "pins": {"beat": "uo5"}, "period_ms": 1000, "host_kick": true},
+    {"name": "watch", "protocol": "heartbeat_rx", "pins": {"beat": "ui3", "alive": "uo3"}, "timeout_ms": 2500, "report": "all"}
+  ] }

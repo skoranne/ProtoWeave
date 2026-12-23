@@ -26,6 +26,9 @@ julia --project=<env> jx/test_targets.jl       # SPI / I2C targets
 julia --project=<env> jx/test_serial2.jl       # LIN, DMX512, MIDI, 1-Wire
 julia --project=<env> jx/test_debug.jl         # JTAG, SWD, SWO, PS/2
 julia --project=<env> jx/test_finance.jl       # ITCH / OUCH
+julia --project=<env> jx/test_fix.jl           # FIX (fix_rx, fix_tx, host session layer)
+julia --project=<env> jx/test_soup.jl          # SoupBinTCP framing and heartbeats
+julia --project=<env> jx/test_time.jl          # IRIG-B time code, heartbeat / watchdog
 julia --project=<env> jx/test_matrix.jl        # conformance sweep, 3-5 min; REWRITES docs/protocol_matrix.json and
                                                #   the tables in docs/PROTOCOLS.md (--tables: only rewrite tables)
 julia jx/learn/test_lpe.jl                     # stand-alone learned-engine study (I2C, CAN, USB LS)
