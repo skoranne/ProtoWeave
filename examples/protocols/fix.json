@@ -1,0 +1,8 @@
+{ "clock_hz": 50000000,
+  "channels": [
+    {"name": "in", "protocol": "fix_rx",
+     "pins": {"data": "uio0", "req": "ui0", "ack": "uo0", "sop": "ui1"},
+     "extract": [112, 7, 16, 36]},
+    {"name": "out", "protocol": "fix_tx",
+     "pins": {"clk": "uo1", "data": "uo2", "frame": "uo6"}}
+  ] }

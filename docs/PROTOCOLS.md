@@ -28,17 +28,16 @@ Verification levels, from the weakest to the strongest:
   Two exceptions share more: the CAN peer uses the product's frame codec (`PWC.can_frame`), and USB full speed is a
   loopback. All host accesses go through the bit-level SPI pins. Nothing on this page has run on hardware.
 - **T**: the golden-model traces are replayed on the generated Verilog, comparing every output on every clock
-  (`jx/trace_equiv.jl`): 449 traces of the seven suites, 74.4 M clocks, 0 mismatches on the 4.7 RTL
+  (`jx/trace_equiv.jl`): 449 traces of seven suites, 74.4 M clocks, 0 mismatches on the 4.7 RTL
   ([VERIFICATION.md](VERIFICATION.md), section 3). This shows that the compiler was faithful on those stimuli; the model is
   the design source, so it is not a second opinion on the design.
 - **R / GL**: cocotb benches on the Tiny Tapeout top level, at RTL and at gate level (`test/test.py`). The gate-level
   run is made twice: on the place-and-route netlist, and on a netlist extracted from the final GDS
   ([VERIFICATION.md](VERIFICATION.md), section 5.1).
-- The FIX, SoupBinTCP, IRIG-B and heartbeat rows are on branch `protocols/time-fix` (commit `a7c3b6b`), not merged
-  into this branch when this page was written; `FIX.md` and `TIMECODE.md` are there. Software only: no change to
-  `src/pw_core.v`. Their tests were also run on this core, without the FIX engine: 94 + 34 + 565 checks pass. Level G
-  only: not replayed on the generated Verilog, no run against a real FIX counterparty or IRIG-B source, and the 1 s,
-  15 s and 10 ms intervals are tested time-scaled.
+- The FIX, SoupBinTCP, IRIG-B and heartbeat families (commit `a7c3b6b`) are software only: no change to
+  `src/pw_core.v`. Their tests pass on this core, which has no FIX engine: 94 + 34 + 565 checks. Level G only: not
+  replayed on the generated Verilog, no run against a real FIX counterparty or IRIG-B source, and the 1 s, 15 s and
+  10 ms intervals are tested time-scaled.
 - **F**: Lean proofs of program properties on the ISA semantics ([FORMAL.md](FORMAL.md)).
 
 Families compiled by the protocol compiler (`jx/pwc/`) are run from compiled images. The four SMs share one
@@ -68,7 +67,8 @@ execute datapath, so one SM tick is 4 x clkdiv clocks: 12.5 M ticks/s at 50 MHz 
 | AXI4-Stream style (`axis_tx`, `axis_rx`) | source and sink | valid/ready with a forwarded clock, 1-8 bit beats | ACLK 781 kHz | 1 SM each | handshake, back-pressure | data | `test_compiler.jl` 1 | G | [compiler](PROTOCOL_COMPILER.md#noc-links) |
 | NoC links: 4-phase, 2-phase, credit (`hs4_*`, `hs2_*`, `credit_*`) | sender and receiver | bundled data, credit flow control | handshake-limited | 1 SM each | handshake, credits | data | `test_compiler.jl` 3 + 9 wire-level | G | [compiler](PROTOCOL_COMPILER.md#noc-links) |
 | ITCH 5.0 / MoldUDP64 (`itch_moldudp64_rx`) | receiver (feed filter) | all 23 message types, type and Stock Locate filter, sequence gaps | 1.98 MB/s parsed | 1 SM | parsing, filtering, gap detection | uses the messages | `test_finance.jl` 38 (+24 shared with OUCH) | G | [FINANCE.md](FINANCE.md) |
-| OUCH 4.2 / SoupBinTCP (`ouch_soupbin_tx`) | sender (order gate) | Enter Order, max shares, throttle, kill switch | 1/2/4-bit line | 1-2 SMs | framing, pre-trade risk checks | builds orders (`tools/pwfin.py`) | `test_finance.jl` 124 | G | [FINANCE.md](FINANCE.md) || FIX tag=value on the state machines (`fix_rx`, `fix_tx`) | receive gate and transmit stamper | FIX 4.x framing: field splitting, BodyLength, CheckSum, MsgType, MsgSeqNum, up to four tag values; trailer on transmit | 551 kB/s received (about 4,500 messages/s) | 1 SM each | the two integrity checks, decimal conversions, the trailer | session layer (`PWC.FixSession`, `tools/pwfix.py`), application messages, TCP | `test_fix.jl` 94 | G | [FIX.md](FIX.md) |
+| OUCH 4.2 / SoupBinTCP (`ouch_soupbin_tx`) | sender (order gate) | Enter Order, max shares, throttle, kill switch | 1/2/4-bit line | 1-2 SMs | framing, pre-trade risk checks | builds orders (`tools/pwfin.py`) | `test_finance.jl` 124 | G | [FINANCE.md](FINANCE.md) |
+| FIX tag=value on the state machines (`fix_rx`, `fix_tx`) | receive gate and transmit stamper | FIX 4.x framing: field splitting, BodyLength, CheckSum, MsgType, MsgSeqNum, up to four tag values; trailer on transmit | 551 kB/s received (about 4,500 messages/s) | 1 SM each | the two integrity checks, decimal conversions, the trailer | session layer (`PWC.FixSession`, `tools/pwfix.py`), application messages, TCP | `test_fix.jl` 94 | G | [FIX.md](FIX.md) |
 | SoupBinTCP (`soupbin_rx`, `soupbin_tx`) | client side, both directions | all packet types; server-heartbeat absorption, 15 s silence watchdog, 1 s client heartbeat | 1.06 MB/s framed | 1 SM each | framing, type filter, both heartbeats, `alive` pin | login, what to do with the data, TCP | `test_soup.jl` 34 | G | [FIX.md](FIX.md#soupbin_rx-rx-fifo-words) |
 | IRIG-B time code, DC level shift (`irig_b_tx`, `irig_b_rx`) | generator and receiver | B00x: BCD time of year, year, control bits, straight binary seconds; other IRIG pulse-width rates by `element_us` | 100 elements/s (the standard's rate) | 1 SM each | pulse timing from the chip clock, pulse measurement, frame start | time of day to and from the 100 elements (`tools/pwtime.py`) | `test_time.jl` 547 | G | [TIMECODE.md](TIMECODE.md) |
 | Heartbeat and watchdog (`heartbeat_tx`, `heartbeat_rx`) | sender and supervisor | period and timeout from microseconds to minutes, optional host kick, interval measurement | chip-clock resolution | 1 SM each | the beat, the timeout, the `alive` pin | reads the events | `test_time.jl` 17 | G | [TIMECODE.md](TIMECODE.md#heartbeat_tx-and-heartbeat_rx) |
@@ -314,8 +314,8 @@ boundary and not a long time; what it shows is that the programs exist and the s
 | NASDAQ ITCH 5.0 / MoldUDP64, OUCH 4.2 / SoupBinTCP | `a2106b0` | 2026-12-17 | `jx/pwc/protocols_finance.jl`, `tools/pwfin.py` | `jx/test_finance.jl` (186) | [user guide, Part III](USER_GUIDE.md#part-iii-with-the-protocol-compiler-itchmoldudp64-and-ouchsoupbintcp) |
 | SPI target, I2C target | `c235bfd` | 2026-12-17 | `jx/pwc/protocols_targets.jl`, `programs/i2c_target.pws` | `jx/test_targets.jl` (290), including controller and target on one chip | [user guide, Part IV](USER_GUIDE.md#part-iv-with-the-protocol-compiler-spi-and-i2c-targets) |
 | JTAG with reset pins and adaptive clocking, ARM SWD with multi-drop, SWO trace, PS/2 host and device | `75d7caf` | 2026-12-21 | `jx/pwc/protocols_debug.jl`, `host_debug.jl`, `tools/pwdebug.py` | `jx/test_debug.jl` (442), including four of them on one chip | [user guide, Part V](USER_GUIDE.md#part-v-with-the-protocol-compiler-jtag-swd-and-ps2) |
-| FIX tag=value receive gate and transmit stamper with the session layer on the host; SoupBinTCP framing with both heartbeats | `a7c3b6b` (branch `protocols/time-fix`) | 2026-12-22 | `jx/pwc/protocols_fix.jl`, `protocols_soup.jl`, `tools/pwfix.py`, `tools/pwsoup.py` | `jx/test_fix.jl` (94), `jx/test_soup.jl` (34) | FIX.md on that branch. FIX had been a block of the 4.6 silicon; it is now two programs and a host session |
-| IRIG-B time code, heartbeat and watchdog | `a7c3b6b` (branch `protocols/time-fix`) | 2026-12-22 | `jx/pwc/protocols_time.jl`, `tools/pwtime.py` | `jx/test_time.jl` (565) | TIMECODE.md on that branch |
+| FIX tag=value receive gate and transmit stamper with the session layer on the host; SoupBinTCP framing with both heartbeats | `a7c3b6b` | 2026-12-22 | `jx/pwc/protocols_fix.jl`, `protocols_soup.jl`, `tools/pwfix.py`, `tools/pwsoup.py` | `jx/test_fix.jl` (94), `jx/test_soup.jl` (34) | [FIX.md](FIX.md). FIX had been a block of the 4.6 silicon; it is now two programs and a host session |
+| IRIG-B time code, heartbeat and watchdog | `a7c3b6b` | 2026-12-22 | `jx/pwc/protocols_time.jl`, `tools/pwtime.py` | `jx/test_time.jl` (565) | [TIMECODE.md](TIMECODE.md) |
 | UART at 48 MHz, I2C at 1 MHz, CAN beside UART, SPI and I2C, the lane beside state-machine protocols | the matrix of section 2 | | no new code: existing families with new settings | `jx/test_matrix.jl` | Section 2 |
 
 **What that work asked the silicon for: version 4.7.** Two of those protocols ran, but slower or with more host
@@ -365,6 +365,9 @@ julia --project=. jx/test_compiler.jl               # every compiler family agai
 julia --project=. jx/test_protocols.jl              # core, USB, 10BASE-T, lane, coprocessors, learned engine, BIST
 julia --project=. jx/test_serial2.jl                # LIN, DMX512, MIDI, 1-Wire
 julia --project=. jx/test_finance.jl                # ITCH, OUCH
+julia --project=. jx/test_fix.jl                    # FIX receive gate, transmit stamper, session layer
+julia --project=. jx/test_soup.jl                   # SoupBinTCP framing and heartbeats
+julia --project=. jx/test_time.jl                   # IRIG-B time code, heartbeat and watchdog
 julia --project=. jx/test_targets.jl                # SPI and I2C targets
 julia --project=. jx/test_debug.jl                  # JTAG, SWD, SWO, PS/2
 ```

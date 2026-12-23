@@ -43,3 +43,12 @@ jobs:
 
       - name: ITCH, OUCH
         run: julia --project=. jx/test_finance.jl
+
+      - name: FIX
+        run: julia --project=. jx/test_fix.jl
+
+      - name: SoupBinTCP
+        run: julia --project=. jx/test_soup.jl
+
+      - name: IRIG-B, heartbeat
+        run: julia --project=. jx/test_time.jl

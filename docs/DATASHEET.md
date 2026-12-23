@@ -1196,7 +1196,7 @@ Pmod.
 
 | Layer | Method | Result |
 |---|---|---|
-| Golden model | seven suites in `jx/`: the cycle-accurate Julia model against peer models of each protocol (written from the specifications, by the same AI assistant as the design), all host accesses through the bit-level SPI pins | 2,154 checks pass (`docs/VERIFICATION.md`) |
+| Golden model | ten suites in `jx/`: the cycle-accurate Julia model against peer models of each protocol (written from the specifications, by the same AI assistant as the design), all host accesses through the bit-level SPI pins | 2,850 checks pass (`docs/VERIFICATION.md`) |
 | SRAM enable check | golden model returns garbage from a disabled SRAM (`PW_MEN_X=1`) | all 176 checks of `jx/test_protocols.jl` pass |
 | Generated Verilog against the model | every golden-model trace replayed on the generated Verilog, all outputs every clock. It checks the compiler, not the intent | 449 traces, 74.4 M clocks, 0 mismatches |
 | cocotb, RTL | `test/test.py`: host interface, UART TX, SPI loopback, I2C, UART 8E1, CRC-32, USB LS, 10BASE-T link pulses, lane Ethernet loopback | 9 / 9 pass (see `docs/VERIFICATION.md`) |

@@ -52,8 +52,8 @@ it, as compiler generators, host code and tests; `src/pw_core.v` did not change.
 | SoupBinTCP framing, server heartbeats absorbed, silence watchdog, client heartbeat † | `jx/pwc/protocols_soup.jl` | 34 |
 | IRIG-B time code (generator, receiver), heartbeat and watchdog † | `jx/pwc/protocols_time.jl` | 565 |
 
-† Commit `a7c3b6b` on branch `protocols/time-fix`, not merged into this branch at the time of writing. The counts are
-of its tests run on this core, without the FIX engine. Model level only: not replayed on the generated Verilog, not
+† Added in commit `a7c3b6b` ([FIX.md](docs/FIX.md), [TIMECODE.md](docs/TIMECODE.md)). The tests run on this core,
+which has no FIX engine. Model level only: not replayed on the generated Verilog, not
 run against a real FIX counterparty or IRIG-B source, and the long intervals (1 s, 15 s) are tested time-scaled.
 
 The project is weeks old, so "after the freeze" is a commit boundary, not a long time: the evidence is that the
@@ -193,8 +193,8 @@ a state machine can bit-bang rides on it. The idea is the author's. State of the
 | **Proved** | temporal properties of six control blocks (FIFO, state-machine execution, host SPI, pending host accesses, SRAM port, memory BIST) on models tied to the Julia code | 248 hold and 26 are refuted, all as the run expects (the 26 must fail: an assumption dropped, or a wrong property kept as a finding); Lean checked 141 of the verdicts |
 | | Lean 4 proofs about three programs on a mirrored instruction-set semantics | no `sorry`, no axioms |
 | | SymbiYosys invariants of the RTL | proved on RTL from before the 4.6 freeze; not repeated since |
-| **Simulated** | Julia model against peer models, through the host SPI pins | 2,154 checks in seven suites, all pass (`model` CI job) |
-| | generated RTL against the Julia model, every output on every clock | 449 traces of all seven suites, 74.4 M clocks, 0 mismatches |
+| **Simulated** | Julia model against peer models, through the host SPI pins | 2,850 checks in ten suites, all pass (`model` CI job) |
+| | generated RTL against the Julia model, every output on every clock | 449 traces of seven of the suites, 74.4 M clocks, 0 mismatches |
 | | top level with the SRAM model, cocotb | 9 of 9 at RTL and on the place-and-route netlist |
 | | the netlist extracted from the final GDS, cocotb | 9 / 9 pass |
 | **Layout** | supplies, shorts and SRAM ports on the GDS, the inside of the macro included; net cross-check of the DEF | SRAM supplies on `VPWR` / `VGND`, 0 shorts, 190 of 190 SRAM ports and 91,710 of 91,710 cells connected; 0 opens in 30,819 nets ([`tools/layout`](tools/layout/README.md)) |
@@ -264,7 +264,7 @@ GitHub action.
 [PROTOCOL_COMPILER.md](docs/PROTOCOL_COMPILER.md) · [VERIFICATION.md](docs/VERIFICATION.md) ·
 [FORMAL.md](docs/FORMAL.md) · [LEARNED_PROTOCOLS.md](docs/LEARNED_PROTOCOLS.md) ·
 [COPROCESSORS.md](docs/COPROCESSORS.md) · [DFT.md](docs/DFT.md) · [POWER.md](docs/POWER.md) ·
-[FINANCE.md](docs/FINANCE.md) · [ETHERNET_TUTORIAL.md](docs/ETHERNET_TUTORIAL.md) ·
+[FINANCE.md](docs/FINANCE.md) · [FIX.md](docs/FIX.md) · [TIMECODE.md](docs/TIMECODE.md) · [ETHERNET_TUTORIAL.md](docs/ETHERNET_TUTORIAL.md) ·
 [OPERATOR_SHARING.md](docs/OPERATOR_SHARING.md) · [info.md](docs/info.md) (Tiny Tapeout page)
 
 Side studies that are not the submission: `sky130/` (the same core through the JuliaXLS physical flow on SKY130),

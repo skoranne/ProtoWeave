@@ -63,12 +63,15 @@ All suites (`julia --project=. jx/<file>`; the `model` CI job runs them):
 |---|---|---:|
 | `test_protocols.jl` | the table above, coprocessor, learned engine, BIST | 176 |
 | `test_v47.jl` | `XCHG`, fast SPI and JTAG, the RX FIFO level, 4.6 programs unchanged | 160 |
-| `test_compiler.jl` | every generator of the protocol compiler, every example spec, the coverage page names every generator | 113 |
+| `test_compiler.jl` | every generator of the protocol compiler, every example spec, the coverage page names every generator | 116 |
 | `test_serial2.jl` | LIN, DMX512, MIDI, 1-Wire | 787 |
 | `test_finance.jl` | ITCH / MoldUDP64 receiver, OUCH / SoupBinTCP sender | 186 |
 | `test_targets.jl` | SPI target, I2C target, controller and target on one chip | 290 |
 | `test_debug.jl` | JTAG, SWD, SWO, PS/2 | 442 |
-| | | **2,154, all pass** |
+| `test_fix.jl` | FIX receive gate, transmit stamper, the host's session layer | 94 |
+| `test_soup.jl` | SoupBinTCP framing, both heartbeats, the silence watchdog | 34 |
+| `test_time.jl` | IRIG-B generator and receiver, heartbeat and watchdog | 565 |
+| | | **2,850, all pass** |
 
 `jx/test_matrix.jl` (UART, SPI, I2C and concurrency settings, 137 of 146 pass, 9 refused by the compiler as beyond
 the state machine's rate) writes the tables of [PROTOCOLS.md](PROTOCOLS.md).
@@ -96,7 +99,7 @@ model (`jx/peers_generic.jl`, `jx/peers.jl`) or its partner protocol on another 
 
 Every protocol family also has an example spec in `examples/protocols/`, and the suite compiles each of them.
 
-Result: **113 / 113 pass** (`julia --project=. jx/test_compiler.jl`).
+Result: **116 / 116 pass** (`julia --project=. jx/test_compiler.jl`).
 
 ## 2. Temporal properties of the control blocks: `formal/props`
 
@@ -138,7 +141,8 @@ Result on the 4.7 RTL of this commit (`julia --project=<JuliaXLS> jx/trace_equiv
 | `test_debug.jl` | 89 | 32,152,460 | 0 | 1 (longer than 4 M clocks) |
 | **all** | **449** | **74,394,997** | **0** | 8 |
 
-The eight runs left out have no replay. The seven of `test_protocols.jl` are link-pulse runs at the standard's
+The three suites of the FIX, SoupBinTCP and time-code families (`test_fix.jl`, `test_soup.jl`, `test_time.jl`) have
+not been replayed: those families are checked on the model only. The eight runs left out have no replay. The seven of `test_protocols.jl` are link-pulse runs at the standard's
 millisecond intervals; the cocotb test of the link pulses (intervals scaled 16x) runs the same programs on the RTL.
 
 **What this shows.** The Verilog that JuliaXLS and XLS wrote behaves as the Julia function on these stimuli. The

@@ -13,6 +13,9 @@ Code: `jx/pwc/protocols_finance.jl`. Example spec: `examples/protocols/finance.m
 `tools/pwfin.py`. Tests: `jx/test_finance.jl`, with separately written peer models in `jx/peers_finance.jl`. How they were
 built, step by step: [user guide, Part III](USER_GUIDE.md#part-iii-with-the-protocol-compiler-itchmoldudp64-and-ouchsoupbintcp).
 
+The session side of these links (FIX tag=value messages, the SoupBinTCP login, both SoupBinTCP heartbeats and the
+silence watchdog) is in [FIX.md](FIX.md): four more software-only families.
+
 The state machines cannot read SRAM, so all the processing happens in the SM program while the bytes arrive. Each
 byte goes into the ISR from the pins and is handled with the 16-bit ALU and X, Y, Z. Only the result goes to the
 RX FIFO. The 32-bit CRC register holds the expected sequence number; no CRC is computed.
