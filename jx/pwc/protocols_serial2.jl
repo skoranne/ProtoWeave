@@ -1,5 +1,5 @@
 # More serial protocols on the state machines: LIN 2.x, DMX512, MIDI 1.0, 1-Wire. Software only: these are
-# protocol-compiler generators for the frozen silicon (docs/USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire walks through how they were written).
+# protocol-compiler generators written for the 4.6 core without changing it (docs/USER_GUIDE.md#part-ii-with-the-protocol-compiler-lin-dmx512-midi-1-wire walks through how they were written).
 #
 # Tick counting convention: `t0` is the tick on which the line event of interest happens (or the first instruction of
 # a path executes); every instruction takes 1 + delay ticks; comments `; tN` give the tick an instruction executes on.

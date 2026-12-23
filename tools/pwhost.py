@@ -3,8 +3,13 @@
 A transport is any callable `xfer(tx: bytes) -> bytes` doing one full-duplex SPI mode-0 transaction with CS_n low for
 the whole frame (MicroPython machine.SPI on the RP2350, the cocotb test bench, the Julia model test bench).
 
+No silicon exists: this driver has been run on the simulation benches only. On the demo board, select the project,
+set its clock and pulse rst_n before the first access; a deselected project loses all state, so programs and
+registers must be reloaded after reselection.
+
 Register map (32-bit words, word addresses):
-  0x000-0x1FF  program memory, address = sm << 8 | index (SM0, SM1)  (writable / readable only while that SM is stopped)
+  0x000-0x3FF  program memory, address = quarter << 8 | index (quarter k belongs to SM k at reset; writable /
+               readable only while the SM fetching from that quarter is stopped)
   0x400 + 16*sm + r  state-machine registers (r: see SM_REGS)
   0x480 + r          global registers (see GLOBAL_REGS)
 Frames: 0x02 A A data...          write, address auto-increment
@@ -118,6 +123,6 @@ class ProtoWeave:
         return [w & 0xFFFF for w in self.read(sm_addr(sm, "rxfifo"), n, inc=False)]
 
     def drain(self, sm, n=5):
-        """Silicon 4.7: read the RX FIFO in one streaming transfer of n words, without asking for the level first.
+        """Core version 4.7: read the RX FIFO in one streaming transfer of n words, without asking for the level first.
         Each read word carries the FIFO level before its pop in bits [18:16]; words with level 0 are not valid."""
         return [w & 0xFFFF for w in self.read(sm_addr(sm, "rxfifo"), n, inc=False) if (w >> 16) & 7]

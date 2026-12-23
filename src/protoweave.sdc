@@ -5,7 +5,8 @@
 #   deterministic, so the synchroniser sees them within one period.
 # - The outputs (uo_out, uio_out, uio_oe) come from registers through the pin-merge logic. The output delay models
 #   the Tiny Tapeout output mux and pad path (about 10 ns round trip; outputs up to about 66 MHz).
-# - rst_n is synchronous (sampled on clk) and gets a normal input delay.
+# - rst_n goes through a two-flop synchroniser in project.v (asserted asynchronously, released on clk); it keeps a
+#   normal input delay, which is the stricter constraint.
 
 set clk_port [get_ports $::env(CLOCK_PORT)]
 create_clock $clk_port -name clk -period $::env(CLOCK_PERIOD)

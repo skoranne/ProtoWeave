@@ -53,6 +53,22 @@ end
     @test length(a.programs) == 4
 end
 
+@testset "every protocol family has an example spec, and every example compiles" begin
+    used = Set{String}()
+    for f in sort(readdir(EX; join=true))
+        (endswith(f, ".json") || endswith(f, ".md")) || continue
+        sp = load_spec(f)
+        img = compile_spec(sp)
+        @test !isempty(img.writes)
+        foreach(c -> push!(used, c["protocol"]), sp["channels"])
+    end
+    @test isempty(setdiff(protocols(), used))
+    # docs/PROTOCOLS.md names every generator (a family may be written as hs4_*)
+    doc = read(joinpath(@__DIR__, "..", "docs", "PROTOCOLS.md"), String)
+    named(n) = occursin(n, doc) || occursin(replace(n, r"_(rx|tx)$" => "_*"), doc)
+    @test [n for n in protocols() if !named(n)] == String[]
+end
+
 @testset "checks" begin
     @test_throws ErrorException compile_spec(spec(50e6, ch("a", "uart_tx", Dict("tx" => "uo7"); baud=9600)))   # host pin
     @test_throws ErrorException compile_spec(spec(50e6, ch("a", "uart_tx", Dict("tx" => "uo0"); baud=20e6)))   # too fast

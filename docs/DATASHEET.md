@@ -1,9 +1,13 @@
 # ProtoWeave
 
-**Reprogrammable multi-protocol engine with four barrel state machines, full-rate serial lane, coprocessors, learned
-protocol engine and built-in self-test and repair**
+**Reprogrammable multi-protocol engine with four barrel state machines, full-rate serial lane, multiply-accumulate
+coprocessor, learned protocol engine and built-in self-test and repair**
 
-Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles. Top module `tt_um_jxls_protoweave`. Datasheet revision 1.0, December 2026.
+Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles. Top module `tt_um_jxls_protoweave`. Datasheet revision 1.1, December 2026.
+
+No silicon exists. Every figure in this document comes from simulation (the Julia golden model, the generated RTL,
+the gate-level netlist), from the place-and-route flow's own checks, or from the cited platform sources. Nothing has
+been measured on hardware.
 
 **Contents**
 
@@ -37,22 +41,21 @@ Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles. Top module `tt_um_jxls_protoweave`. Data
   - 32-bit CRC unit per SM: programmable polynomial, bit order and check value
   - 4-entry x 16-bit TX and RX FIFOs per SM, autopush and autopull
 - **Shared 4 KB program and data SRAM** (IHP `RM_IHPSG13_1P_1024x32`, 1024 x 32), divided into four 256-word
-  quarters; one fixed-priority multiplexer serves seven clients
+  quarters; one fixed-priority multiplexer serves six clients
 - **32-entry pin space**: 8 bidirectional pins with per-pin open drain, 7 outputs, 5 inputs, the host port and 8
   virtual flag pins shared by all SMs and the host; any SM can use any pin; all inputs pass a 2-flop synchroniser
 - **Fast serial lane** at the full clock rate: NRZ, NRZI or Manchester; unit period 1-256 clocks; bit stuffing;
   32-bit masked sync word; CRC of up to 32 bits generated and checked; programmable end-of-packet line states;
   input sampled on both clock edges. Carries 10BASE-T Ethernet frames at a 40 MHz clock
-- **Linear homomorphic-encryption MAC**: vector multiply-accumulate modulo 2<sup>32</sup> on LWE ciphertexts, vectors
-  of up to 512 words (n = 511)
-- **FIX tag=value engine**: parse and check (BodyLength, CheckSum, MsgSeqNum), finalize templates, and answer a
-  TestRequest with a Heartbeat on the lane without host involvement
+- **Vector multiply-accumulate coprocessor (mod 2<sup>32</sup>)**: `acc[j] += w * src[j]` over vectors of up to 512
+  words in the SRAM. It can serve as the linear part of an LWE homomorphic scheme; no security level is claimed
 - **Learned protocol engine**: learns slot timing (to 1/16 clock), the frame sync pattern and two response tables
-  from a teacher device, then answers in its place
-- **Built-in self-test and repair**: March C- memory BIST, logic-BIST signature (32-bit MISR) per SM, SRAM
-  quarter remapping (QMAP) and SM fencing (FENCE)
+  from a teacher device, then answers in its place. It needs a third pin that tells it when the teacher is driving.
+  Tested in simulation against a simulated device model
+- **Built-in self-test and repair**: March C- memory BIST with a bad-block map, SRAM quarter remapping (QMAP), a
+  go/no-go logic-BIST signature (32-bit MISR), and FENCE to hold an SM stopped
 - **Power management**: SRAM enable driven per access (0 % duty with all SMs stopped); integrated clock gates on
-  every register group that has an enable (1894 of 4809 flip-flops)
+  every register group that has an enable (94 gates, 1,491 of 4,087 flip-flops in the 4.7 layout)
 - **Host SPI port** (mode 0, SCK up to f<sub>clk</sub>/16): 16-bit word address, 32-bit data, read and write with
   or without address auto-increment; programs and configuration are loaded at run time
 - **Protocol compiler and tools**: JSON or Markdown-table interface description to chip image; assembler; Python
@@ -63,12 +66,16 @@ Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles. Top module `tt_um_jxls_protoweave`. Data
 ## 2 Applications
 
 - Multi-protocol bridges and I/O expanders: UART (8N1, 7E1, 8E1, 8O1, 9O2 and others), SPI controller modes 0-3,
-  I2C controller, CAN node, running concurrently
-- USB 1.1 low-speed device (bit and link level); USB full-speed framing on the lane
-- 10BASE-T Ethernet: link pulses and auto-negotiation on the SMs; Manchester frames with FCS (ARP, ping) on the lane
+  I2C controller, CAN node, running concurrently. CAN: the transmitter does arbitration and the ACK check, the
+  receiver is listen-only, and bit stuffing and CRC-15 are done on the host
+- USB 1.1 low-speed device, bit and link level only: no address or endpoint check and no enumeration are done on
+  the chip. USB full-speed framing on the lane (NRZI, stuffing, CRC16, SYNC, EOP), shown in loopback
+- 10BASE-T Ethernet: link pulses and auto-negotiation on the SMs; Manchester frames with FCS (ARP, ping) on the lane.
+  Needs external magnetics and a comparator (Section 10.2)
 - Network-on-chip link emulation: AXI4-Stream, 4-phase and 2-phase bundled data, credit-based flit links
-- Device emulation by example (learned protocol engine): I2C target, CAN ACK, USB low-speed handshakes
-- Encrypted aggregation (sums and weighted sums of LWE ciphertexts) and FIX session handling on the wire
+- Device emulation by example (learned protocol engine): USB low-speed handshakes in the in-core test; an I2C target
+  and the CAN ACK in the stand-alone model study (`docs/LEARNED_PROTOCOLS.md`)
+- Sums and weighted sums of vectors mod 2<sup>32</sup>, for example of LWE ciphertexts in experiments
 - Protocol test, logic-analyser style capture (free-running TIME counter), LED strings (WS2812)
 
 <a id="sec-3"></a>
@@ -78,8 +85,8 @@ Tiny Tapeout IHP SG13CMOS5L, 8x4 tiles. Top module `tt_um_jxls_protoweave`. Data
 ProtoWeave is a reprogrammable protocol engine. Four PIO-style state machines run independent programs from a
 shared SRAM; one execute datapath serves them round-robin (a barrel), so every SM executes once every four clocks
 with cycle-exact timing. A host loads programs and configuration over an SPI port, so new protocols need no new
-silicon. A fast serial lane handles line rates the SMs cannot reach. Two coprocessors (a linear homomorphic-encryption
-MAC and a FIX engine), a learned protocol engine and the built-in self-test logic all use the same SRAM, in the
+silicon. A fast serial lane handles line rates the SMs cannot reach. A vector multiply-accumulate coprocessor
+(mod 2<sup>32</sup>), a learned protocol engine and the built-in self-test logic all use the same SRAM, in the
 quarters of stopped SMs.
 
 The whole core is one pure Julia function, `pw_step(state, inputs) -> (state, outputs)` (`jx/pw_core.jl`), compiled
@@ -98,7 +105,7 @@ to Verilog by JuliaXLS. The same function is the cycle-accurate golden model use
 | Package | QFN-64, 9 x 9 mm, 0.5 mm pitch, 4.7 x 4.7 mm exposed pad (substrate / ground) [R1, R2]. Delivered on the TT IHP QFN breakout PCB, which plugs into the TT ETR demo board (RP2350) [R2] |
 | Supplies | 1.2 V core, 3.3 V I/O [R3, R5]. The 8x4 competition tiles receive only the 1.2 V supply [R4] |
 | Clock | 50 MHz maximum (20 ns period), see Section 5.6 |
-| Register ID / version | `0x4A585057` ("JXPW") / `0x00040600` |
+| Register ID / version | `0x4A585057` ("JXPW") / `0x00040700` |
 
 <a id="sec-rev"></a>
 
@@ -106,7 +113,8 @@ to Verilog by JuliaXLS. The same function is the cycle-accurate golden model use
 
 | Revision | Date | Changes |
 |---|---|---|
-| 1.0 | 2026-12 | Initial release. Covers core version `0x00040600` (barrel, fast lane, HE MAC, FIX engine, learned protocol engine, BIST and repair, SRAM enable gating). |
+| 1.0 | 2026-12 | Initial release. Covered core version `0x00040600` (4.6). |
+| 1.1 | 2026-12 | Core version `0x00040700` (4.7). Against 4.6: the XCHG instruction (an OUT that also shifts the pins in, in the same step); the RX FIFO level in the RX read word; a reset synchroniser in `src/project.v` (`rst_n` is asserted asynchronously and released on a clock edge); the lane receiver's done and CRC-good flags are set one clock after the frame end; the FIX engine is removed and its registers `0x496`-`0x49F` are reserved. All programs and compiler images written for 4.6 run unchanged on 4.7 (the whole test set passes on it). |
 
 ---
 
@@ -152,7 +160,7 @@ them; `ui_in` and `uio_in` are also sampled on the falling clock edge for the fa
 | `uio[6]` | 39 | IOPadInOut30mA | 6 | I/O | IO6 | Bidirectional, per-pin open drain |
 | `uio[7]` | 40 | IOPadInOut30mA | 7 | I/O | IO7 | Bidirectional, per-pin open drain |
 | `clk` | 50 (u_clk) | IOPadIn | - | I | CLK | System clock |
-| `rst_n` | 49 (u_rst_n) | IOPadIn | - | I | RST_N | Reset, active low, sampled on `clk` (synchronous) |
+| `rst_n` | 49 (u_rst_n) | IOPadIn | - | I | RST_N | Reset, active low. Asserted asynchronously, released on a clock edge through a two-flop synchroniser in `src/project.v` |
 | `ena` | 1 (ctrl_ena, drives `ena` via the mux) | (TT control pad) | - | I | ENA | Tiny Tapeout design enable; always 1 when the design is powered; not used by the design |
 | - | - | - | 24-31 | - | v0-v7 | Virtual pins: flags written and read by all SMs, readable by the host (no pad) |
 
@@ -213,9 +221,10 @@ Not specified. Absolute maximum ratings, ESD ratings and 5 V tolerance of the IH
 | Core supply V<sub>DD,core</sub> | 1.08 | 1.20 | 1.32 | V | 1.2 V nominal [R3]; min / max are the sign-off corners (Section 5.4), not a platform rating. AP2112K-1.2 LDO on the breakout [R2] |
 | I/O supply V<sub>DD,IO</sub> | | 3.3 | | V | Pad ring [R3, R5]. The 8x4 competition tiles receive only the 1.2 V supply; 3.3 V is for the pads [R4] |
 | Sign-off temperature range | -40 | 25 | 125 | °C | Fast, typical and slow corners |
-| f<sub>clk</sub>, system clock | | | 50 | MHz | 20 ns period; see Section 5.6 |
-| f<sub>clk</sub> for 10BASE-T on the lane | | 40 | | MHz | Half-bit = 2 clocks |
-| f<sub>clk</sub> assumed by the example programs' default dividers | | 50 | | MHz | Above f<sub>clk</sub> max: recompile for the actual clock (the protocol compiler takes `clock_hz`) |
+| f<sub>clk</sub>, system clock | | | 50 | MHz | 20 ns period; see Section 5.6. Clock source and tolerance: Section 10.6 |
+| f<sub>clk</sub> for 10BASE-T on the lane | | 40 | | MHz | Half-bit = 2 clocks. Needs 40 MHz within ±100 ppm |
+| f<sub>clk</sub> for USB full-speed framing on the lane | | 48 | | MHz | |
+| f<sub>clk</sub> assumed by the example programs' default dividers | | 50 | | MHz | Protocol rates scale with the clock: compile for the actual clock (the protocol compiler takes `clock_hz`) |
 | f<sub>SCK</sub>, host SPI clock | | | f<sub>clk</sub>/16 | | See Section 5.5 |
 | I/O signalling | | 3.3 | | V | CMOS. V<sub>IH</sub>, V<sub>IL</sub>, V<sub>OH</sub>, V<sub>OL</sub>: not specified (not published) |
 
@@ -255,18 +264,24 @@ Notes:
 
 ### 5.4 Sign-off corners and physical verification
 
-| Corner | Supply | Temperature | Setup | Hold |
+| Corner | Supply | Temperature | Setup slack at 20 ns | Hold slack |
 |---|---|---|---|---|
-| Slow | 1.08 V | 125 °C | met at 20 ns | met |
-| Typical | 1.20 V | 25 °C | met at 20 ns | met |
-| Fast | 1.32 V | -40 °C | met at 20 ns | met |
+| Slow | 1.08 V | 125 °C | +2.37 ns | +0.38 ns |
+| Typical | 1.20 V | 25 °C | +8.27 ns | +0.21 ns |
+| Fast | 1.32 V | -40 °C | +8.82 ns | +0.10 ns |
 
 | Check | Result |
 |---|---|
-| DRC | clean |
-| LVS | clean |
-| Antenna | clean |
-| Static timing | setup and hold met at all three corners |
+| Detailed routing (OpenROAD) | 0 violations |
+| Layout rules | Tiny Tapeout precheck (KLayout DRC deck, pins, boundary) passed. The flow's own Magic and KLayout DRC steps are off in Tiny Tapeout's configuration |
+| LVS (Magic, Netgen) | 0 errors, with the SRAM macro and the cells as black boxes |
+| Antenna | 0 violating nets |
+| Supplies, shorts and SRAM ports, on the GDS | SRAM supplies on `VPWR` / `VGND`, no supply short, 190 of 190 SRAM ports connected (`tools/layout`) |
+| Simulation of the netlist extracted from the GDS | cocotb gate-level suite, `docs/VERIFICATION.md` section 5.1 |
+| IR drop | **not reported**: the flow's power-grid analysis does not handle the SRAM stripe recipe and gives 12,839 warnings |
+| Static timing | setup and hold met at all three corners; hold closes with 0.10 ns |
+
+All figures are of the version 4.7 build, [`signoff/metrics.json`](signoff/metrics.json). No silicon exists.
 
 Flow: LibreLane (Tiny Tapeout `tt-gds-action` for ihp-sg13cmos5l). Constraints: `src/protoweave.sdc`, 0.25 ns setup
 uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing derate.
@@ -277,13 +292,13 @@ uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing de
 |---|---|---|---|---|
 | Host SCK frequency | | f<sub>clk</sub>/16 | | Architectural rule. SCK = f<sub>clk</sub>/8 has been simulated for the USB low-speed RX drain but not measured on silicon |
 | CS_n during a frame | | | | Low for the whole frame (Section 7.1) |
-| `rst_n` low at power-up | | | | Hold low while the clock starts, then release (`docs/info.md`). A minimum low time is not specified |
+| `rst_n` low at power-up | | | | Required: the flip-flops do not start at a known value. Hold low while the clock starts, then release (`docs/info.md`). A minimum low time is not specified |
 | SPI controller program clock divider (`spi_ctrl`) | 2 | | | Because inputs pass a 2-flop synchroniser |
 
 ### 5.6 Switching characteristics
 
-Signed off at 20 ns (50 MHz): post-route STA at all three corners, setup WNS +1.32 ns, hold WNS +0.075 ns, 0 hold
-violations, 0 DRC (LibreLane 3.1.0rc1; Tiny Tapeout CI build of `ci/clk20`).
+Timing is met at 20 ns (50 MHz) in post-route static timing analysis at all three corners: setup slack +2.37 ns
+(slow), hold slack +0.10 ns (fast), 0 routing violations (LibreLane 3.1.0rc1, version 4.7; Section 5.4).
 
 | Parameter | Corner | Min | Typ | Max | Unit |
 |---|---|---|---|---|---|
@@ -292,8 +307,8 @@ violations, 0 DRC (LibreLane 3.1.0rc1; Tiny Tapeout CI build of `ci/clk20`).
 | | Fast (1.32 V, -40 °C) | | | 50 | MHz |
 | Clock period t<sub>clk</sub> | all | 20 | | | ns |
 
-The platform clock (demo board RP2350 PWM) has been confirmed at 60 MHz [R9, R10], so the limit on f<sub>clk</sub> is
-the core's signed-off f<sub>clk</sub> max above, not the board.
+The platform clock is generated by the demo board's RP2350; Tiny Tapeout has measured it at 60 MHz, +92 ppm on one
+board [R9, R10]. So the limit on f<sub>clk</sub> is the core's f<sub>clk</sub> max of the timing analysis above, not the board.
 
 **Platform I/O timing (TT estimate, not measured).** No IHP silicon has been measured yet.
 
@@ -314,9 +329,8 @@ the core's signed-off f<sub>clk</sub> max above, not the board.
 | Fast lane unit period | 1 to 256 clocks | A Manchester half-bit, otherwise a bit |
 | Fast lane receive sampling | 2 samples per clock | Rising and falling edge (80 M samples/s at 40 MHz) |
 | SRAM access time | 7.7 ns | Slow corner; registered, not in the execute path |
-| HE MAC throughput | 24 clocks per word | Measured; n = 511 takes about 12 k clocks |
-| FIX engine parse rate | 1 byte per clock | |
-| March C- MBIST, 1024 words | 47.5 k clocks | Measured (about 1 ms at 45 MHz) |
+| Multiply-accumulate throughput | 24 clocks per word | Measured in simulation; 512 words take about 12 k clocks |
+| March C- MBIST, 1024 words | 47.5 k clocks | Measured in simulation (about 1 ms at 45 MHz) |
 | Learned engine table clear (mode 5) | 512 clocks | |
 | Learned engine minimum slot | 30 clocks | Each slot needs at most 24 clocks of SRAM accesses |
 
@@ -336,10 +350,10 @@ The constraints in `src/protoweave.sdc` describe the I/O path of the Tiny Tapeou
 
 | Parameter | Conditions | Value |
 |---|---|---|
-| Total power | Typical corner (1.20 V, 25 °C), f<sub>clk</sub> = 40 MHz, default activity | 12.9 mW |
-| Internal power | same | 10.0 mW |
-| Switching power | same | 2.8 mW |
-| Leakage power | same | 30 µW |
+| Total power | Typical corner (1.20 V, 25 °C), f<sub>clk</sub> = 50 MHz, default activity, as the flow reports it | 16.1 mW |
+| Internal power | same | 13.5 mW |
+| Switching power | same | 2.6 mW |
+| Leakage power | same | 38 µW |
 
 **SRAM enable duty** (fraction of clocks with the SRAM enabled, golden model, `jx/men_duty.jl`):
 
@@ -350,9 +364,10 @@ The constraints in `src/protoweave.sdc` describe the I/O path of the Tiny Tapeou
 | One UART TX at 115200 baud, sending continuously | 0.4 % |
 | One SPI controller at 1.5 MHz (its maximum at 50 MHz), sending continuously | 12.0 % |
 
-**Clock gating** (synthesis sweep, IHP typical library):
+**Clock gating** (synthesis sweep of the 4.6 RTL, which had 4,809 flip-flops with the FIX engine; IHP typical
+library. The 4.7 layout has 94 clock gates on 1,491 of 4,087 flip-flops):
 
-| Minimum group width | Clock gates | Flip-flops gated | Cell area (µm²) |
+| Minimum group width | Clock gates | 94 integrated clock gates, on 1,491 of the 4,087 flip-flops |
 |---|---|---|---|
 | no gating | 0 | 0 of 4809 | 596,858 |
 | **1 (used)** | **115** | **1894 (39.4 %)** | **570,615 (-4.4 %)** |
@@ -376,11 +391,11 @@ gating, 9.7 mW with it (-30 %).
 | Host SPI port | SPI mode-0 target; register and IMEM access | - |
 | Barrel (SM0-SM3) | four state machines in a register ring | `0x400`-`0x43F` |
 | Shared execute datapath | decode, ALU, CRC, shifters, FIFO and pin logic for the head SM | - |
-| SRAM and multiplexer | 1024 x 32 SRAM; seven clients, fixed priority | IMEM `0x000`-`0x3FF` |
+| SRAM and multiplexer | 1024 x 32 SRAM; six clients, fixed priority | IMEM `0x000`-`0x3FF` |
 | Global and pin logic | pin registers, open drain, synchronisers, TIME, ID, SMEN | `0x480`-`0x487` |
 | Fast serial lane | full-rate SERDES | `0x488`-`0x492` |
-| HE MAC | vector MAC mod 2<sup>32</sup> | `0x493`-`0x495` |
-| FIX engine | FIX parse, finalize, auto-reply | `0x496`-`0x49F` |
+| Multiply-accumulate coprocessor | vector multiply-accumulate mod 2<sup>32</sup> | `0x493`-`0x495` |
+| Reserved (formerly the FIX engine) | reads 0, ignores writes | `0x496`-`0x49F` |
 | Learned protocol engine | learns and replays responses | `0x4A0`-`0x4AB` |
 | BIST and repair | MBIST, LBIST, QMAP, FENCE | `0x4B0`-`0x4B9` |
 
@@ -431,7 +446,7 @@ full SMs for less area than two independent ones:
 | 4 SMs, 4 x 256x32 SRAM | 418k µm² | global routing overflow (Metal3 109 %) |
 | 3 SMs, 3 x 256x32 SRAM | 320k µm² | detailed routing stalls |
 | 2 SMs, 2 x 256x32 SRAM | 223k µm² | routes |
-| **4 SMs barrel, 1 x 1024x32 SRAM** | **196k µm²** | signed off |
+| **4 SMs barrel, 1 x 1024x32 SRAM** | **196k µm²** | routes, timing met (the first barrel build; this device has grown since, Section 11.2) |
 
 #### 6.3.3 SRAM and SRAM multiplexer
 
@@ -445,13 +460,13 @@ same clock.
 | 1 (highest) | Host program access | Only while the SM fetching from that quarter is stopped |
 | 2 | Fast serial lane | Frame buffers |
 | 3 | Learned protocol engine | Has a deadline (the next slot) |
-| 4 | FIX engine | |
-| 5 | HE MAC / MBIST | Share one multiplexer input; never run together |
-| 6 | Instruction fetch | Running SMs; fetch of SM *s*+2 |
+| 4 | Multiply-accumulate coprocessor / MBIST | Two clients on one multiplexer input; they never run together |
+| 5 | Instruction fetch | Running SMs; fetch of SM *s*+2 |
 
 **Quarter map.** QMAP (`0x4B6`) gives the physical quarter of each SM (reset `0xE4`, identity). The physical quarter
-of the SM in the fetch slot is a register (`q3`) loaded one clock ahead. The lane, the coprocessors, the learned
-engine and the MBIST match their physical quarter against it.
+of the SM in the fetch slot is a register (`q3`) loaded one clock ahead. The lane, the coprocessor, the learned
+engine and the MBIST match their physical quarter against it. A quarter that no SM maps to has no fetch slot: it
+cannot be accessed, and a host access to it blocks the pending slot (`formal/props/README.md`, finding 1).
 
 **Enable gating.** The SRAM enable (`A_MEN`) is driven by the core and is off in every clock whose access nothing
 would use. An instruction is fetched only if the SM will execute two clocks later: it is running, its instruction
@@ -506,36 +521,29 @@ before FSTAT polling.
 | Control | host registers, or an SM: `mov lcmd, x`, `mov x, lstat`, `mov x, llen` |
 | 10BASE-T at 40 MHz | half-bit = 2 clocks, exact 50 ns transmit edges; receiver tested with ±10 ns random edge jitter and ±100 ppm |
 
-#### 6.3.7 Linear homomorphic-encryption MAC
+#### 6.3.7 Vector multiply-accumulate coprocessor (mod 2<sup>32</sup>)
 
-Computes `acc[j] = acc[j] + w * src[j]` (or `acc[j] = w * src[j]` for the first ciphertext), j = 0 .. n-1, modulo
-2<sup>32</sup>. On LWE ciphertexts with q = 2<sup>32</sup>, this adds encrypted values and multiplies them by plain
-weights without the key. It does not multiply two ciphertexts.
+Computes `acc[j] = acc[j] + w * src[j]` (or `acc[j] = w * src[j]` for the first vector), j = 0 .. n-1, modulo
+2<sup>32</sup>, on words of the SRAM. It can serve as the linear part of an LWE homomorphic scheme: on LWE
+ciphertexts with q = 2<sup>32</sup>, this adds encrypted values and multiplies them by plain weights without the
+key. It does not multiply two ciphertexts, and it checks nothing: it is arithmetic, not authentication.
 
 | Parameter | Value |
 |---|---|
 | Multiplier | shift-add, 2 bits per clock: 16 clocks per word, overlapped with SRAM reads |
 | SRAM accesses per word | 3 (read src, read acc, write acc) |
-| Throughput | 24 clocks per word (measured) |
+| Throughput | 24 clocks per word (measured in simulation) |
 | Maximum vector | 512 words (n = 511) with src and acc in two quarters each (all four SMs stopped) |
 
-Security depends on parameters chosen by the client; see `docs/COPROCESSORS.md`. The n = 255 test parameters are not
-secure. A weight written by the host is visible on the SPI bus.
+No security level is claimed. The LWE parameters used in the tests and in `tools/pwcop.py` are for experiments; see
+`docs/COPROCESSORS.md`. A weight written by the host is visible on the SPI bus.
 
-#### 6.3.8 FIX engine
+#### 6.3.8 Learned protocol engine
 
-| Function | Trigger | Description |
-|---|---|---|
-| Parse | FCTL[31], or each lane frame with FCTL[16] | 1 byte per clock. Checks CheckSum (10) and BodyLength (9); reads MsgType (35); compares MsgSeqNum (34) with FEXP (ok / gap / low); extracts one host-chosen tag (offset, length, decimal value, first 16 bytes) |
-| Finalize | FCTL[30] | Writes BodyLength and MsgSeqNum (BCD counter FTXSEQ) into fixed-width placeholders, optionally appends the kept tag value (FCTL[19]), appends `10=ddd` and SOH; optionally sends the result on the lane (FCTL[18]) |
-| Auto-reply | FCTL[17] | A complete message with correct length and checksum whose MsgType equals FAUTO finalizes the template with the kept value and, with FCTL[18], sends it |
-
-The host keeps SendingTime (52), logon, resend and gap fill. A TestReqID longer than 16 bytes sets "value too long"
-and suppresses the auto-reply.
-
-#### 6.3.9 Learned protocol engine
-
-Watches a teacher device answer a master on one or two pins (A, B), learns, and then answers in its place.
+Watches a teacher device answer a master on one or two pins (A, B), learns, and then answers in its place. A third
+pin must tell the engine when the teacher is driving. The engine has been tested only in simulation, against a
+simulated device model: the in-core test covers USB low speed (12 transactions); I2C and CAN were learned in the
+stand-alone model study (`docs/LEARNED_PROTOCOLS.md`, "Limits").
 
 | Mode (MODE register) | Name | Action |
 |---|---|---|
@@ -556,7 +564,7 @@ Watches a teacher device answer a master on one or two pins (A, B), learns, and 
 Hyper-parameters (history length K, `pos` in the key, field start, stuff rule, table order) are chosen by a host
 search; see `docs/LEARNED_PROTOCOLS.md`.
 
-#### 6.3.10 Built-in self-test and repair
+#### 6.3.9 Built-in self-test and repair
 
 Tiny Tapeout inserts no scan chains; all test is built in and the host reads the results over SPI.
 
@@ -564,18 +572,25 @@ Tiny Tapeout inserts no scan chains; all test is built in and the host reads the
 |---|---|---|
 | MBIST | SRAM stuck-at, transition and address-decoder faults; bit coupling with four backgrounds | March C- (10N): `{w0} up(r0,w1) up(r1,w0) down(r0,w1) down(r1,w0) {r0}` over BRANGE; bad 32-word block map, failure count, first failing word and syndrome |
 | QMAP repair | bad SRAM quarter | SM k fetches from physical quarter QMAP[2k+1:2k] |
-| FENCE repair | bad SM | a fenced SM is held stopped; SMEN and CTRL cannot start it; it never drives a pin |
-| LBIST | each SM's architectural state and the shared datapath acting on it | 32-bit MISR, `misr = (misr >> 1) ^ (lsb ? 0xEDB88320 : 0) ^ sig`, once per barrel turn, while `programs/selftest.pws` runs; expected signature from the golden model |
+| FENCE | holding an SM stopped | a fenced SM is held stopped; SMEN and CTRL cannot start it; it never drives a pin. It does not repair a logic fault (below) |
+| LBIST | go/no-go check of the SM state registers and the shared datapath | 32-bit MISR, `misr = (misr >> 1) ^ (lsb ? 0xEDB88320 : 0) ^ sig`, once per barrel turn, while `programs/selftest.pws` runs; expected signature from the golden model |
 | Software repair | bad words inside a good quarter | host places programs and buffers around bad blocks from BMAP |
 
-Limits: QMAP and FENCE are registers (no fuses), so the test is repeated at every power-up. The SRAM macro has no
-spare rows or columns. There is no ATPG coverage figure.
+Limits:
+- The four SMs are not four separate sets of flip-flops. Their state rotates through four shared ring stages, one
+  stage per clock, and all use one execute datapath. A stuck flip-flop in a ring stage or in the datapath affects
+  all four SMs. The LBIST signature detects such a fault but cannot attribute it to one SM, and FENCE cannot work
+  around it.
+- A quarter that QMAP maps out cannot be accessed, and a host access to it blocks the pending slot (Section 6.3.3).
+- QMAP and FENCE are registers (no fuses), so the test is repeated at every power-up.
+- The SRAM macro has no spare rows or columns.
+- There is no ATPG coverage figure.
 
-#### 6.3.11 Clock gating and power
+#### 6.3.10 Clock gating and power
 
 - Synthesis inserts an IHP integrated clock gate (`sg13cmos5l_lgcp_1`, latch based) on every group of flip-flops
   that shares an enable, down to a single flip-flop (`SYNTH_CLOCKGATE_MIN_WIDTH = 1`): host port and pending
-  accesses, lane, coprocessors, learned engine, BIST and repair registers, pin registers.
+  accesses, lane, coprocessor, learned engine, BIST and repair registers, pin registers.
 - Not gated: the SM ring registers (they rotate every clock), the 16 falling-edge input samples, the 2-flop input
   synchronisers and the pad output registers.
 - The SRAM enable is gated per access (Section 6.3.3).
@@ -585,7 +600,7 @@ spare rows or columns. There is no ATPG coverage figure.
 | Mode | Entry | Description |
 |---|---|---|
 | Reset | `rst_n` low | All SMs stopped, pins released (PINOE = 0), registers at reset values |
-| SM stopped | CTRL[0] = 0, SMEN bit = 0, HALT, or FENCE | IMEM of its quarter writable by the host; quarter available to lane, coprocessors, learned engine and MBIST |
+| SM stopped | CTRL[0] = 0, SMEN bit = 0, HALT, or FENCE | IMEM of its quarter writable by the host; quarter available to lane, coprocessor, learned engine and MBIST |
 | SM running | CTRL[0] = 1 or SMEN | Executes its program; host IMEM access to its quarter waits |
 | Lane transmit / receive | LTX / LRX write or `mov lcmd` | Uses a stopped quarter as buffer |
 | Learned engine | MODE = 1-5 | Uses two stopped quarters |
@@ -631,8 +646,8 @@ SPI mode 0 (CPOL = 0, CPHA = 0), MSB first, SCK ≤ f<sub>clk</sub>/16, CS_n low
 | `0x400 + 16*sm + r` | SM registers | sm = 0-3, r = 0-15 |
 | `0x480`-`0x487` | Global registers | r = 0-7 |
 | `0x488`-`0x492` | Fast serial lane | r = 8-18 |
-| `0x493`-`0x495` | HE MAC | r = 19-21 |
-| `0x496`-`0x49F` | FIX engine | r = 22-31 |
+| `0x493`-`0x495` | Multiply-accumulate coprocessor | r = 19-21 |
+| `0x496`-`0x49F` | Reserved (formerly the FIX engine) | r = 22-31; read 0, ignore writes |
 | `0x4A0`-`0x4AB` | Learned protocol engine | 16-bit registers |
 | `0x4B0`-`0x4B9` | Self-test and repair | |
 | others | Reserved | |
@@ -846,53 +861,24 @@ Access types: R/W = read and write; RO = read only; WO = write only; W/R = write
 | 30 | WO | Disarm RX |
 | 31 | WO | Abort TX |
 
-### 8.4 HE MAC registers (`0x493`-`0x495`)
+### 8.4 Multiply-accumulate coprocessor registers (`0x493`-`0x495`)
 
 | Address | Name | Access | Reset | Bits | Description |
 |---|---|---|---|---|---|
 | `0x493` | HEA | R/W | - | 9:0 | Accumulator start word |
 | | | | | 25:16 | Source start word |
 | `0x494` | HEW | R/W | - | 31:0 | Weight (two's complement, mod 2<sup>32</sup>) |
-| `0x495` | HEC | W/R | - | 10:0 | Write: words (n + 1 for a ciphertext). Read: words left |
-| | | WO | | 30 | First ciphertext (acc = w·src) |
+| `0x495` | HEC | W/R | - | 10:0 | Write: words (n + 1 for an LWE ciphertext). Read: words left |
+| | | WO | | 30 | First vector (acc = w·src, no add) |
 | | | WO | | 31 | Start |
 | | | RO | | 16 | Busy |
 | | | RO | | 17 | Done |
 
-### 8.5 FIX engine registers (`0x496`-`0x49F`)
+### 8.5 Reserved registers (`0x496`-`0x49F`)
 
 | Address | Name | Access | Reset | Bits | Description |
 |---|---|---|---|---|---|
-| `0x496` | FBUF | R/W | - | 9:0 | Receive buffer start word |
-| | | | | 27:16 | Length in bytes (auto-parse uses the lane's received length) |
-| `0x497` | FCTL | W/R | - | 15:0 | Tag to extract |
-| | | | | 16 | Parse each lane frame |
-| | | | | 17 | Auto-reply |
-| | | | | 18 | Lane sends finalized messages |
-| | | | | 19 | Finalize appends the kept value |
-| | | WO | | 30 | Finalize |
-| | | WO | | 31 | Parse |
-| `0x498` | FTPL | R/W | - | 9:0 | Template start word |
-| | | | | 27:16 | Template length (bytes, without the trailer) |
-| `0x499` | FAUTO | R/W | - | 15:0 | MsgType that triggers the auto-reply (`"1"` = `0x31`, `"AE"` = `0x4145`) |
-| `0x49A` | FSTAT | RO | - | 0 | Busy |
-| | | | | 1 | Done |
-| | | | | 2 | Complete (`10=` seen) |
-| | | | | 3 | Body length ok |
-| | | | | 4 | Checksum ok |
-| | | | | 5 | Seq ok |
-| | | | | 6 | Seq gap |
-| | | | | 7 | Seq low |
-| | | | | 8 | Tag found |
-| | | | | 9 | Auto-reply sent |
-| | | | | 10 | Value too long |
-| | | | | 31:16 | MsgType |
-| `0x49B` | FSEQ | RO | - | 31:0 | Parsed MsgSeqNum |
-| `0x49C` | FEXP | R/W | - | 31:0 | Expected inbound MsgSeqNum |
-| `0x49D` | FTXSEQ | R/W | `0x00000001` | 31:0 | Outbound MsgSeqNum, BCD |
-| `0x49E` | FTAGV | RO | - | 11:0 | Extracted tag value offset (bytes from buffer start) |
-| | | | | 23:16 | Extracted tag value length |
-| `0x49F` | FTAGN | RO | - | 31:0 | Extracted tag decimal value |
+| `0x496`-`0x49F` | - | RO | `0x00000000` | 31:0 | Reserved, formerly the FIX engine (removed in core version 4.7). Read 0, ignore writes |
 
 ### 8.6 Learned protocol engine registers (`0x4A0`-`0x4AB`, 16 bit)
 
@@ -1067,7 +1053,9 @@ f<sub>clk</sub> = 40 MHz. Configuration from `docs/ETHERNET_TUTORIAL.md` (`pweth
 
 External circuit: about 50 Ω in series from `uo_out[0]` and `uo_out[1]` to the transmit pair of an RJ45 jack with
 integrated magnetics (about 25 Ω for full 802.3 amplitude), and a fast comparator (±300 mV hysteresis, under 10 ns
-rise/fall skew) from the receive pair, with 100 Ω termination, to `ui_in[0]`.
+rise/fall skew) from the receive pair, with 100 Ω termination, to `ui_in[0]`. With the 50 Ω series resistors the
+transmit level is about 1.6 V differential, below the 2.2 V minimum of 802.3 (`docs/ETHERNET_TUTORIAL.md`). The
+clock must be 40 MHz within ±100 ppm: a dedicated oscillator on the clock pin is advised (Section 10.6).
 
 ### 10.3 Typical application: USB 1.1 low-speed device
 
@@ -1077,6 +1065,7 @@ rise/fall skew) from the receive pair, with 100 Ω termination, to `ui_in[0]`.
 | Pins | D+ = uio0, D- = uio1; external 1.5 kΩ pull-up on D- to 3.3 V, series resistors |
 | Clock | 48 MHz (`clkdiv 1`, 8 ticks per bit). Within the signed-off f<sub>clk</sub> max of 50 MHz |
 | On the SM | SYNC, NRZI, bit (un)stuffing, EOP, CRC16 check and generation, ACK for good DATA, DATA / NAK reply to IN |
+| Not on the chip | address and endpoint check, enumeration (bit and link level only; `docs/USER_GUIDE.md`) |
 | Turnaround | about 2.9 bit times for an IN reply (USB: 2 to 7.5) |
 | Host | SCK = f<sub>clk</sub>/8 needed for SETUP + DATA0 (simulated, not measured on silicon) |
 
@@ -1085,7 +1074,8 @@ external USB transceiver.
 
 ### 10.4 Getting started
 
-1. Hold `rst_n` low, start the clock, then release reset.
+1. Select the project on the demo board, hold `rst_n` low, start the clock, then release reset. Reset is required
+   after every power-up or reselection (Section 10.6).
 2. Read the ID register: SPI frame `0B 04 85 00` followed by 4 dummy bytes returns `4A 58 50 57` ("JXPW").
 3. Assemble a program: `python3 tools/pwasm.py programs/uart_tx.pws -o uart.json`.
 4. Load it with `tools/pwhost.py`: `ProtoWeave(xfer).load(prog, sm=0)`. `xfer` is any SPI transfer function, for
@@ -1152,11 +1142,18 @@ bitloop:
 | Open drain (I2C) | Set ODMASK; add pull-ups on `uio[0]` (SDA) and `uio[1]` (SCL), or use the RP2350 pull-ups |
 | Program size | 256 instructions per SM |
 | Repair state | QMAP and FENCE are lost at power-down: repeat self-test or restore them at every power-up |
+| Clock source | On the Tiny Tapeout demo board the project clock is generated by the RP2350, not by a crystal (Section 5.6). The chip is timed for a 20 ns period (50 MHz). Protocol rates scale with the clock, so the host must give the tools the actual clock (`clock_hz` in a compiler specification) |
+| Clock tolerance | Protocols with tight tolerance need the stated clock within tolerance: USB full-speed framing needs 48 MHz, 10BASE-T needs 40 MHz within ±100 ppm. A dedicated oscillator on the clock pin is advised for these |
+| Reset | Flip-flops do not start at a known value: assert `rst_n` after power-up |
+| Deselection | When the project is deselected on the demo board it is powered down and loses all state. Reload programs and registers after reselection |
 
 ### 10.7 External hardware
 
 Nothing is needed for loopback tests. Useful targets: a USB-UART adapter, an SPI flash, an I2C EEPROM. For
 10BASE-T see Section 10.2.
+
+The board supplies the 1.2 V core only; the I/O is 3.3 V. Pull-ups, transceivers, magnetics and comparators go on a
+Pmod.
 
 ---
 
@@ -1170,7 +1167,7 @@ Nothing is needed for loopback tests. Useful targets: a USB-UART adapter, an SPI
 
 *Figure 5. Die outline. The SRAM macro (416.64 × 336.46 µm) is fixed at (3.36, 3.78) µm, from the final DEF.*
 
-![Die photo](datasheet/chip.png)
+![Layout render](datasheet/chip.png)
 
 *Figure 6. Layout render of the final GDS.*
 
@@ -1183,11 +1180,11 @@ Nothing is needed for loopback tests. Useful targets: a USB-UART adapter, an SPI
 | Tiles | 8x4 Tiny Tapeout tiles |
 | Process | IHP SG13CMOS5L |
 | Routing layers | Metal1-Metal4 (signal); power on Metal4 / TopMetal1 |
-| Instances | 95,624 (45,273 standard cells excluding fill and tap) |
+| Instances | 91,710: 31,086 standard cells (4,087 flip-flops), 60,623 fill and decap cells, 1 macro |
 | SRAM macros | 1 (`RM_IHPSG13_1P_1024x32`, 140,183 µm², 4 KB = 1024 x 32), lower-left of the die |
-| Standard-cell utilisation | 67.6 % |
-| Routed wire length | 3.17 m |
-| Vias | 376,667 |
+| Standard-cell area, utilisation | 511,048 µm², 47.9 % |
+| Routed wire length | 1.96 m |
+| Vias | 224,692 |
 | I/Os | 45 |
 | Clock gates | integrated clock gates on 115 enable groups (synthesis) |
 
@@ -1199,13 +1196,13 @@ Nothing is needed for loopback tests. Useful targets: a USB-UART adapter, an SPI
 
 | Layer | Method | Result |
 |---|---|---|
-| Golden model | `jx/test_protocols.jl` and related suites: the cycle-accurate Julia model against independently written protocol peers (UART, SPI, I2C, USB 1.1 LS host, 802.3 link partner and 10BASE-T transceiver, CAN, NoC), all host accesses through the bit-level SPI pins | 285 tests pass (core 64, USB 19, 10BASE-T 16, fast lane 23, coprocessors 48, learned engine 8, BIST 17, plus the protocol compiler's 90) |
-| SRAM enable check | golden model returns garbage from a disabled SRAM (`PW_MEN_X=1`) | all 285 tests pass |
-| RTL equivalence | every golden-model trace replayed on the generated Verilog, all outputs every clock | 55 traces, 8.83 M clocks, 0 mismatches |
+| Golden model | seven suites in `jx/`: the cycle-accurate Julia model against peer models of each protocol (written from the specifications, by the same AI assistant as the design), all host accesses through the bit-level SPI pins | 2,154 checks pass (`docs/VERIFICATION.md`) |
+| SRAM enable check | golden model returns garbage from a disabled SRAM (`PW_MEN_X=1`) | all 176 checks of `jx/test_protocols.jl` pass |
+| Generated Verilog against the model | every golden-model trace replayed on the generated Verilog, all outputs every clock. It checks the compiler, not the intent | 449 traces, 74.4 M clocks, 0 mismatches |
 | cocotb, RTL | `test/test.py`: host interface, UART TX, SPI loopback, I2C, UART 8E1, CRC-32, USB LS, 10BASE-T link pulses, lane Ethernet loopback | 9 / 9 pass (see `docs/VERIFICATION.md`) |
-| cocotb, gate level | same benches on the netlist with sg13cmos5l cell models and the SRAM model | 6 / 6 pass (USB, link-pulse and lane benches not yet run at gate level; see `docs/VERIFICATION.md`) |
-| Formal | Lean 4 proofs of UART, SPI and I2C program properties on the ISA semantics; SymbiYosys unbounded proofs of RTL invariants P1-P6 | proved (`docs/FORMAL.md`). RTL-to-gate equivalence is not closed |
-| Physical | DRC, LVS, antenna, setup and hold at three corners | clean / met (Section 5.4) |
+| cocotb, gate level | same benches on the place-and-route netlist, and on the netlist extracted from the GDS, with the sg13cmos5l cell models and the SRAM model | 9 / 9 pass on both |
+| Formal | temporal properties of six control blocks (`formal/props`, JuliaXLS `@properties`); Lean 4 proofs of UART, SPI and I2C program properties on the ISA semantics; SymbiYosys proofs of RTL invariants P1-P6 | 248 properties hold, 26 refuted as expected; Lean proofs complete; SymbiYosys not repeated on 4.7; RTL-to-gate equivalence is not closed (`docs/FORMAL.md`) |
+| Physical | routing, LVS, antenna, precheck, setup and hold at three corners, supplies and SRAM ports on the GDS | 0 violations / met; no IR-drop figure (Section 5.4) |
 
 **Production self-test.** The procedure in `docs/DFT.md`:
 
@@ -1213,8 +1210,10 @@ Nothing is needed for loopback tests. Useful targets: a USB-UART adapter, an SPI
 2. MBIST with backgrounds `0x00000000`, `0x55555555`, `0x33333333`, `0x0F0F0F0F`: write BBG and BRANGE, write
    BCTL = 1, poll for done, read BMAP / BFAIL / BSYN; OR the maps.
 3. For a quarter with bad blocks: place code around them, or fence one SM and remap the owner of the bad quarter.
+   After a remap the host must never address the abandoned quarter (Section 6.3.3).
 4. LBIST: load `selftest`, seed BMISR, select one SM in BMMASK, start it with SMEN, wait for HALT, read BMISR and
-   compare with the golden signature. One mismatching SM: fence it. All mismatching: shared-logic fault.
+   compare with the golden signature. This is a go/no-go check: any mismatch is a logic fault in the shared ring or
+   datapath (or a bad SRAM word under the test program) and cannot be attributed to one SM or fenced off.
 5. Write QMAP and FENCE; the protocol compiler and the host loader then place programs on the logical SMs.
 
 ---
@@ -1232,7 +1231,7 @@ Nothing is needed for loopback tests. Useful targets: a USB-UART adapter, an SPI
 | [USER_GUIDE.md](USER_GUIDE.md) | Adding a protocol, with the USB low-speed device as worked example |
 | [PROTOCOL_COMPILER.md](PROTOCOL_COMPILER.md) | Protocol compiler: specification format and protocol list |
 | [ETHERNET_TUTORIAL.md](ETHERNET_TUTORIAL.md) | 10BASE-T link pulses, auto-negotiation and frames |
-| [COPROCESSORS.md](COPROCESSORS.md) | HE MAC and FIX engine: fields, host procedures, security |
+| [COPROCESSORS.md](COPROCESSORS.md) | Vector multiply-accumulate coprocessor: fields, host procedure, LWE experiments |
 | [LEARNED_PROTOCOLS.md](LEARNED_PROTOCOLS.md) | Learned protocol engine: study and in-core use |
 | [DFT.md](DFT.md) | Built-in self-test and repair |
 | [POWER.md](POWER.md) | SRAM enable gating and clock gating |
@@ -1246,10 +1245,14 @@ Nothing is needed for loopback tests. Useful targets: a USB-UART adapter, an SPI
 |---|---|---|
 | Assembler | `tools/pwasm.py` | `.pws` to JSON / hex |
 | Host driver | `tools/pwhost.py` | register access, program load, FIFO push / pop, image load (any SPI transport) |
-| Demo-board script | `tools/pw_mpy_demo.py` | RP2350 (MicroPython) |
+| Demo-board script | `tools/pw_mpy_demo.py` | RP2350 (MicroPython). Not run on a board; pin numbers are placeholders |
 | Protocol compiler | `jx/pwc/pwc.jl` | specification to `image.json`, report and programs |
-| Protocol host helpers | `tools/pwusb.py`, `tools/pwcan.py`, `tools/pweth10.py`, `tools/pwcop.py` | USB, CAN, Ethernet, HE / FIX client side |
+| Protocol host helpers | `tools/pwusb.py`, `tools/pwcan.py`, `tools/pweth10.py`, `tools/pwcop.py` | USB, CAN, Ethernet, LWE client for the multiply-accumulate coprocessor |
 | Golden model | `jx/pw_core.jl`, `jx/pw_sim.jl` | design source and cycle-accurate model |
+
+The golden-model tests and the protocol compiler need only Julia with JSON.jl, and Python 3. Building the RTL, the
+trace replay and `formal/props` need JuliaXLS, the author's Julia high-level-synthesis framework
+(<https://juliaxls.ai>); its source is not public at the time of writing.
 
 ### 13.3 Example programs (`programs/`)
 

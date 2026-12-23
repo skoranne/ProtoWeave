@@ -55,12 +55,13 @@ JuliaXLS writes every hold-or-update register as a multiplexer that feeds the fl
 Yosys turns those into enables. Those registers are:
 - the host port and its pending accesses;
 - the lane;
-- the coprocessors;
+- the multiply-accumulate coprocessor;
 - the learned protocol engine;
 - the BIST and repair registers;
 - the pin registers.
 
-**Sweep over the minimum group width** (synthesis of the same RTL, IHP typical library):
+**Sweep over the minimum group width** (synthesis of the 4.6 RTL, which had 4,809 flip-flops with the FIX engine;
+IHP typical library. The 4.7 layout has 94 clock gates on 1,491 of 4,087 flip-flops):
 
 | Minimum width | Clock gates | Flip-flops gated | Cell area (µm²) |
 |---|---|---|---|
@@ -81,9 +82,10 @@ no wires, at the default activity (0.1 at the inputs):
 | Sequential | 12.4 mW | 8.25 mW |
 | Total | 13.8 mW | 9.7 mW (−30 %) |
 
-This estimate predates SRAM enable gating, so the SRAM shows at its full 1.19 mW in both columns. Real enable
-activity is mostly zero, because the coprocessors, the learned engine and the BIST are idle in most applications.
-So the real saving is larger than this default-activity figure.
+This estimate predates SRAM enable gating, so the SRAM shows at its full 1.19 mW in both columns. In most
+applications the coprocessor, the learned engine and the BIST are idle, so their enables are mostly inactive and the
+saving is expected to be larger than this default-activity figure. That has not been estimated with a workload, and
+nothing here is a measurement on hardware: no silicon exists.
 
 ## What is not gated, and why
 

@@ -1,7 +1,8 @@
 # Operator sharing and exclusivity
 
 **The tool.** JuliaXLS has an operator-sharing checker (`OpSharing`, `scripts/op_sharing.jl` in the JuliaXLS
-repository). It reads XLS IR, and for every large operator computes the condition under which the operator's
+repository; JuliaXLS is the author's Julia high-level-synthesis framework, https://juliaxls.ai, and its source is
+not public at the time of writing, so the commands below need a checkout of it). It reads XLS IR, and for every large operator computes the condition under which the operator's
 result can reach an output, a state update or a channel. Two operators of one kind whose conditions never hold
 together are mutually exclusive, so one operator can do both jobs.
 
@@ -14,6 +15,10 @@ together are mutually exclusive, so one operator can do both jobs.
 
 ## ProtoWeave results
 
+**Version.** This study was run on the 4.6 core, which still contained the FIX engine (removed in 4.7; the 4.6 run
+named it as one more unit). It has not been rerun on 4.7. Rows about that engine alone have been removed. The
+other figures are those of the 4.6 run, and the sharing savings below include it.
+
 **How it was run.** On `pw_core.ir`, the IR before optimisation, whose single parameter is the packed `(Top, TopIn)`.
 `struct_bit_map(Top, TopIn)` names every operator's source fields. The cost model is in NAND2 gate equivalents
 (GE). In it a variable shift costs one multiplexer level per amount bit that can be 1, and a shift by a constant
@@ -21,8 +26,8 @@ is wiring.
 
 ```
 julia scripts/op_sharing.jl pw_core.ir --types jx/pw_core.jl Top TopIn \
-      --unit 'HE=^s[.]cop[.]h' --unit 'FIX=^s[.]cop[.]f' --unit 'LPE=^s[.]lpe' --unit 'LANE=^s[.]loom' \
-      --unit 'BIST=^s[.]bist' --unit 'SM=^s[.](sm|ir)' --unit 'HOST=^s[.]host' [--assume HE,FIX,LPE]
+      --unit 'HE=^s[.]cop[.]h' --unit 'LPE=^s[.]lpe' --unit 'LANE=^s[.]loom' \
+      --unit 'BIST=^s[.]bist' --unit 'SM=^s[.](sm|ir)' --unit 'HOST=^s[.]host' [--assume HE,LPE]
 ```
 
 **Large operators by unit:**
@@ -30,21 +35,19 @@ julia scripts/op_sharing.jl pw_core.ir --types jx/pw_core.jl Top TopIn \
 | Unit | Large operators | GE |
 |---|---|---|
 | State machine datapath (head of the barrel) | 58 | 9624 |
-| FIX engine | 60 | 6062 |
 | Learned protocol engine | 28 | 2472 |
 | Fast lane | 34 | 2648 |
 | Host port | 16 | 1072 |
 | BIST | 9 | 684 |
-| HE MAC | 3 | 672 |
+| Multiply-accumulate coprocessor (unit HE) | 3 | 672 |
 
-**What a mode register would save** (sharing savings, GE):
+**What a mode register would save** (sharing savings, GE; 4.6 run, "the removed engine" is the one named above):
 
 | Units made mutually exclusive | Saving |
 |---|---|
 | none (proved exclusive as designed) | 520 |
-| HE and FIX | 520 |
-| HE, FIX and the learned engine | 352 |
-| all background engines (HE, FIX, LPE, BIST, lane) | 320 |
+| HE, the removed engine and the learned engine | 352 |
+| all background engines (HE, the removed engine, LPE, BIST, lane) | 320 |
 
 ## Findings
 
@@ -52,7 +55,7 @@ julia scripts/op_sharing.jl pw_core.ir --types jx/pw_core.jl Top TopIn \
 groups even come out smaller, because forcing exclusivity merges operators of very different widths.
 - **Adders.** These engines' large operators are mostly 16- and 32-bit adders. An n-way input multiplexer costs
   about as much as an adder, so shared adders never pay.
-- **Shifters.** Their few variable shifters (FIX byte insert/extract, LPE nibble insert/extract, lane) select
+- **Shifters.** Their few variable shifters (LPE nibble insert/extract, lane) select
   bytes or nibbles. They cost 2 multiplexer levels, not 5.
 
 **The large operators that are not exclusive sit in the state machine datapath, and the ISA makes them concurrent.**
@@ -67,8 +70,7 @@ No mode register can make the write port and the side-set exclusive without chan
 can it separate the state machine from the engines: they run in parallel by design.
 
 **What XLS left unshared although the checker proved it exclusive:**
-- 16-bit IN, OUT and ALU shifters, which are exclusive by opcode (about 360 GE after multiplexers);
-- two FIX byte-insert shifters.
+- 16-bit IN, OUT and ALU shifters, which are exclusive by opcode (about 360 GE after multiplexers).
 
 They are on the state machine's execute path, the design's critical timing path, so sharing them would trade slack
 for under 1 % of the area.

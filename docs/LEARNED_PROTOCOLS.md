@@ -1,10 +1,16 @@
 # Learned protocols: a feasibility study
 
-**Question.** Can the chip learn a protocol from examples? In training mode it watches a real device
+**Question.** Can the chip learn a protocol from examples? In training mode it watches a device
 (the *teacher*) answer a master. In run mode it answers in the teacher's place.
 
-**Answer.** Yes, for the reactive part of I2C, CAN and USB low speed, with one condition. Some of the
-learning happens on chip and some on the host:
+**Answer.** In simulation, yes, for the reactive part of I2C, CAN and USB low speed, with these conditions:
+
+- The teacher here is a simulated device model. No silicon exists and nothing has run on hardware.
+- The engine needs a third pin that tells it when the teacher is driving.
+- All three protocols were learned in the stand-alone model study. The test inside the core covers USB low speed
+  only (12 transactions).
+
+Some of the learning happens on chip and some on the host:
 
 - **On chip:** the timing, the frame sync pattern and the response tables.
 - **On the host:** a handful of hyper-parameters, chosen by a small search over validation traffic.
@@ -150,7 +156,7 @@ trains it, and leaves the engine in mode 4.
 
 Run with `julia jx/learn/test_lpe.jl`. Each protocol was trained on fresh random traffic, tuned on a
 validation set and scored on 100 unseen test transactions. A transaction fails if any bus level the master
-checks differs from what the real device would have produced.
+checks differs from what the teacher model would have produced.
 
 | protocol | traffic | train / val | learned | hyper-parameters | test |
 |---|---|---|---|---|---|
@@ -192,11 +198,15 @@ checks differs from what the real device would have produced.
   - toggle USB DATA0/DATA1;
   - count addresses it never saw;
   - answer with data that changes (I2C reads return a fixed ROM here, and USB returns only handshakes).
-  A real device needs the barrel core for those; the engine could handle the fixed parts.
+  A complete device needs the barrel core for those; the engine could handle the fixed parts.
 - **Coverage.** A context that never appeared in training gets no answer. For example, an I2C 3-byte read
   that never occurred in training fails at byte 3.
-- **Only simulated bus models.** There is no analogue behaviour, no glitches, and no bus errors or arbitration
-  loss in CAN.
+- **Only simulated bus models.** The teacher is a simulated device model, not hardware. There is no analogue
+  behaviour, no glitches, and no bus errors or arbitration loss in CAN.
+- **A third pin is needed.** In training the engine must be told when the teacher drives (PINS[14:10]). A bus with
+  no such signal available cannot be learned this way.
+- **In the core, only USB low speed is tested** (12 unseen transactions, [On the chip](#on-the-chip)). I2C and CAN
+  were learned in the stand-alone model study only.
 - **Timing of the stand-alone engine is pre-layout.** Inside the core, the chip's sign-off covers it
   (see below).
 
@@ -208,11 +218,10 @@ first:
 1. host program access;
 2. fast lane;
 3. learned protocol engine;
-4. FIX engine;
-5. HE MAC;
-6. instruction fetch.
+4. multiply-accumulate coprocessor, or the memory BIST, which shares its input (they never run together);
+5. instruction fetch.
 
-The engine has a deadline (the next slot), so it comes before the coprocessors.
+The engine has a deadline (the next slot), so it comes before the coprocessor.
 
 **Slots.** Its two tables live in two quarters chosen by CFG[12:11]: T1 in the first, T0 in the next. Their SMs
 must be stopped. Each request comes from the engine's registers (`lpe_req`) and is granted in that quarter's fetch
@@ -223,9 +232,9 @@ logic (`pad_out`), in one of two ways:
 - push-pull on pins A and B;
 - pin A low on an open-drain pin (set ODMASK and leave PINOUT high).
 
-**Golden-model test (`jx/test_lpe_core.jl`).** A USB low-speed function on uio0/uio1, with the teacher-drives flag
-on ui0:
-- The chip learns the slot period (30.3 clocks) and the SYNC pattern (0x6665).
+**Golden-model test (`jx/test_lpe_core.jl`).** A simulated USB low-speed function on uio0/uio1, with the
+teacher-drives flag on ui0:
+- The core learns the slot period (30.3 clocks) and the SYNC pattern (0x6665).
 - It learns the tables from 30 transactions, played three times, with no late slots.
 - It then answers 12 unseen transactions with no failure and no bus contention.
 - Without training it fails all 12.
@@ -240,5 +249,5 @@ The test is part of `jx/test_protocols.jl`, so the trace replay runs it on the V
 | `jx/learn/lpe_sim.jl` | the testbench, in four parts: (1) a clock-level chip wrapper with its SRAM; (2) bus models; (3) traffic generators with teachers (I2C target, CAN ACK, USB LS function, the USB one with a decoder for what the host sees); (4) the host training procedure and search |
 | `jx/learn/test_lpe.jl` | the study above |
 | `jx/test_lpe_core.jl` | the engine inside the core: USB LS learned and answered on the chip's pins |
-| `jx/learn/build_lpe.jl` | the JuliaXLS compile: `julia --project=<JuliaXLS> jx/learn/build_lpe.jl` gives `jx/learn/rtl/lpe_core.v` |
+| `jx/learn/build_lpe.jl` | the JuliaXLS compile: `julia --project=<JuliaXLS> jx/learn/build_lpe.jl` gives `jx/learn/rtl/lpe_core.v`. It needs a JuliaXLS checkout (https://juliaxls.ai; its source is not public at the time of writing); the study and the core test need only Julia (the core test also JSON.jl) |
 | `jx/learn/area.ys`, `jx/learn/sta.tcl` | Yosys area and OpenSTA slow-corner timing, run in the LibreLane container |

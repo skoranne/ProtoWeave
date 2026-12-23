@@ -146,7 +146,7 @@ struct Loom
                        # from the registered `rcrc` (not through this clock's decode and CRC step)
 end
 
-include(joinpath(@__DIR__, "pw_cop.jl"))          # coprocessors: linear HE MAC, FIX engine
+include(joinpath(@__DIR__, "pw_cop.jl"))          # coprocessor: vector multiply-accumulate mod 2^32 (linear HE)
 include(joinpath(@__DIR__, "learn", "lpe.jl"))    # learned protocol engine (docs/LEARNED_PROTOCOLS.md)
 include(joinpath(@__DIR__, "pw_bist.jl"))         # built-in self-test and repair (docs/DFT.md)
 
@@ -197,7 +197,7 @@ end
 # ------------------------------------------------------------------------------------------------------------------
 const PW_ID = 0x4A585057               # "JXPW"
 const PW_VERSION = 0x00040700          # 4.7: 16-bit datapath, 4 state machines in a barrel, fast serial lane,
-                                       # linear-HE MAC, FIX engine, learned protocol engine, BIST and repair,
+                                       # multiply-accumulate coprocessor, learned protocol engine, BIST and repair,
                                        # SRAM enable gating; XCHG (OUT that also shifts in), RX FIFO level in
                                        # the RX read word; lane RX done / CRC-good flags one clock after the frame end
 
@@ -1034,31 +1034,28 @@ function pw_step(s::Top, i::TopIn)
     # the fast serial lane uses the slot when its SM is stopped and the host does not
     lr = loom_step(s.loom, pins, epins, i.m, q3, stopped3 && !imw && !imr)
     lm = lr[2]
-    # the coprocessors use the slot when the lane does not (FIX before HE); requests come from their registers
-    # the learned protocol engine next (it has a deadline: the next slot), then the coprocessors
+    # the learned protocol engine uses the slot when the lane does not (it has a deadline: the next slot), then the
+    # multiply-accumulate coprocessor; requests come from their registers
     lq = lpe_req(s.lpe)
     gl = lq[1] && UInt8((lq[2] >> 8) & 0x0003) == q3 && stopped3 && !imw && !imr && !lm.rd && !lm.wr
-    cq0 = cop_req(s.cop)
-    # the memory BIST shares the HE engine's leg of the multiplexer (they never run together)
-    bq = bist_req(s.bist)
+    # the memory BIST shares the coprocessor's leg of the multiplexer (they never run together)
     bact = s.bist.act
-    cq = bact ? (cq0[1], cq0[2], cq0[3], cq0[4], bq[1], bq[2], bq[3], bq[4]) : cq0
+    cq = bact ? bist_req(s.bist) : cop_req(s.cop)
     cfree = stopped3 && !imw && !imr && !lm.rd && !lm.wr && !gl
-    gf = cq[1] && UInt8((cq[2] >> 8) & 0x0003) == q3 && cfree
-    gh = cq[5] && UInt8((cq[6] >> 8) & 0x0003) == q3 && cfree && !gf
-    cwr = (gf && cq[3]) || (gh && cq[7])
+    gh = cq[1] && UInt8((cq[2] >> 8) & 0x0003) == q3 && cfree
+    cwr = gh && cq[3]
     maddr = wr ? ((UInt16(q3) << 8) | (pwa & 0x00ff)) : rd ? ((UInt16(q3) << 8) | (pra & 0x00ff)) :
-            (lm.rd || lm.wr) ? lm.addr : gl ? lq[2] : gf ? cq[2] : gh ? cq[6] : ((UInt16(q3) << 8) | UInt16(nxt.pc))
+            (lm.rd || lm.wr) ? lm.addr : gl ? lq[2] : gh ? cq[2] : ((UInt16(q3) << 8) | UInt16(nxt.pc))
     mwe = wr || lm.wr || cwr || (gl && lq[3])
-    mdin = lm.wr ? lm.data : (gl && lq[3]) ? lq[4] : (gf && cq[3]) ? cq[4] : (gh && cq[7]) ? cq[8] : pwd
+    mdin = lm.wr ? lm.data : (gl && lq[3]) ? lq[4] : (gh && cq[3]) ? cq[4] : pwd
     rcap = imr
-    cr = cop_step(s.cop, i.m, gf, gh && !bact, s.loom.rdone, s.loom.rbits)
+    cr = cop_step(s.cop, i.m, gh && !bact)
     nb0 = bist_step(s.bist, gh && bact, i.m)
 
     # ---- commit the head, apply SMEN to the whole ring, rotate ----
     gw = hw && is_glob(hwa)
     gwr = hwa & 0x001f
-    ncop = cop_cmd(cr[1], gw && gwr >= 0x0013, gwr, hwd)
+    ncop = cop_cmd(cr, gw && gwr >= 0x0013, gwr, hwd)
     # learned protocol engine: bus pins A, B and the teacher-drives pin from the synchronised pin space; the
     # teacher's levels are what the bus shows
     lpn = s.lpe.pins
@@ -1067,8 +1064,7 @@ function pw_step(s::Top, i::TopIn)
     lhw = hw && is_lpe(hwa)
     nlpe = lpe_step(s.lpe, LpeIn(la, lb, lt, (la ? 0x01 : 0x00) | (lb ? 0x02 : 0x00), i.m, lhw,
                                  UInt8(hwa & 0x000f), UInt16(hwd & 0x0000ffff), gl))[1]
-    nloom0 = loom_cmd(lr[1], gw && gwr >= 0x0008 && gwr <= 0x0012, UInt8(gwr), hwd, o.lcmd, o.lval)
-    nloom = cr[2] ? loom_tx(nloom0, cr[3], cr[4]) : nloom0       # the FIX engine sends a finalized message
+    nloom = loom_cmd(lr[1], gw && gwr >= 0x0008 && gwr <= 0x0012, UInt8(gwr), hwd, o.lcmd, o.lval)
     smen = gw && gwr == 0x6
     smenv = hwd & ~UInt32(s.bist.fence)                   # FENCE: a marked state machine cannot be enabled
     nh = sm_commit(head, r1[1], o, slot, hsel, pwa & 0x000f, pwd, popnow, smen, smenv)
@@ -1086,10 +1082,10 @@ function pw_step(s::Top, i::TopIn)
     # later: running, its instruction valid, no delay pending and its divider ticking (divcnt = 0, or a divider phase
     # reset by SMEN now). Ring stages do not count, so divcnt and dly are those it will have at the head. A slow SM
     # (115200 baud at 50 MHz: one step in 14 turns) then reads the SRAM once per step, and stopped SMs never. Host,
-    # lane, LPE, FIX, HE and MBIST accesses enable it as before. When it is off the macro holds its output; nothing
+    # lane, LPE, coprocessor and MBIST accesses enable it as before. When it is off the macro holds its output; nothing
     # reads it then.
     need3 = nxt.en && nxt.valid && nxt.dly == 0x00 && (nxt.divcnt == 0x0000 || (smen && bit(smenv, id3 + 0x08)))
-    men = need3 || imr || wr || lm.rd || lm.wr || gl || gf || gh
+    men = need3 || imr || wr || lm.rd || lm.wr || gl || gh
 
     # ---- pending host state: new host events (at most one per SPI word) are applied from the next cycle on ----
     hwp = hw && !is_glob(hwa) && !is_lpe(hwa) && !is_bist(hwa)

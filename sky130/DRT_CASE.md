@@ -100,8 +100,8 @@ clock-tree buffers, repair cells, taps, diodes and decaps added after that put t
 
 | Run | Machine, code | Real density after repair | Unrouted | DRC | LVS | WNS | Flow time |
 |---|---|---|---|---|---|---|---|
-| out50f, 50 % final | spark-bc08, physsynth-routability 55e4f87 | 47.3 % | 0 | 0 | 0 / 0 | 0 | 329 s |
-| out60f_base, 60 % final | spark-bc08, 55e4f87 | 56.7 % | 0 | 0 | 0 / 0 | 0 | 528 s |
+| out50f, 50 % final | Linux aarch64 host, physsynth-routability 55e4f87 | 47.3 % | 0 | 0 | 0 / 0 | 0 | 329 s |
+| out60f_base, 60 % final | Linux aarch64 host, 55e4f87 | 56.7 % | 0 | 0 | 0 / 0 | 0 | 528 s |
 | out60, 60 % final | Mac, bsc_julia main 14376c6 | 56.7 % | 0 | 0 | 0 / 0 | 0 | 1,366 s |
 
 Die at 60 %: 888 x 889 µm.

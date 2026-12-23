@@ -494,7 +494,7 @@ end
     end
 end
 
-# coprocessors (linear-HE MAC, FIX engine)
+# coprocessor (vector multiply-accumulate mod 2^32)
 include(joinpath(@__DIR__, "test_cop.jl"))
 
 # learned protocol engine in the core

@@ -1,8 +1,8 @@
 # The program SRAM port (`pw_step`, "program SRAM port"): one access per clock, in the fetch slot of the barrel.
 # The slot belongs to the state machine two places behind the head. When that machine runs, the slot is its
 # instruction fetch. When it is stopped, the slot is offered in fixed priority to: a host program write, a
-# host program read, the fast serial lane (write before read), the learned protocol engine, the FIX engine,
-# and the HE engine or the memory BIST (which share a leg).
+# host program read, the fast serial lane (write before read), the learned protocol engine, and the
+# multiply-accumulate coprocessor or the memory BIST (which share a leg; `he_*` below).
 #
 # Each requester is an input "requests this quarter now"; `he_wait` models a BIST / HE request that stays
 # until it is granted. `sram_port_golden` checks the fetch-slot rules on a run of the golden model.
@@ -16,7 +16,6 @@ function pw_sram_port(; quiet_often::Bool=true)
         @input imw_hit::Bool imr_hit::Bool              # pending host program write / read for this quarter
         @input l_wr::Bool l_rd::Bool                    # lane buffer write / read for this quarter
         @input lpe_hit::Bool lpe_w::Bool                # learned protocol engine
-        @input fix_hit::Bool fix_w::Bool                # FIX engine
         @input he_new::Bool he_w::Bool                  # a new HE / BIST request
         @state he_wait::Bool = false                    # a HE / BIST request is outstanding
 
@@ -30,28 +29,26 @@ function pw_sram_port(; quiet_often::Bool=true)
         gl  = lpe_hit && free && !lrd && !lwr
         cfree = free && !lrd && !lwr && !gl
         he_hit = he_wait || he_new
-        gf  = fix_hit && cfree
-        gh  = he_hit && cfree && !gf
-        used = wr || rd || lwr || lrd || gl || gf || gh # someone other than the fetch has the slot
-        mwe = wr || lwr || (gl && lpe_w) || (gf && fix_w) || (gh && he_w)
-        men = need3 || imr || wr || lrd || lwr || gl || gf || gh
-        quiet = stopped3 && !imw_hit && !imr_hit && !l_wr && !l_rd && !lpe_hit && !fix_hit
+        gh  = he_hit && cfree
+        used = wr || rd || lwr || lrd || gl || gh       # someone other than the fetch has the slot
+        mwe = wr || lwr || (gl && lpe_w) || (gh && he_w)
+        men = need3 || imr || wr || lrd || lwr || gl || gh
+        quiet = stopped3 && !imw_hit && !imr_hit && !l_wr && !l_rd && !lpe_hit
 
         next(he_wait) := he_hit && !gh
 
         @assume !(need3 && stopped3)                    # a fetch is needed only for a running machine
 
         # ---- safety ----
-        @property one_user     = mutex(wr, rd, lwr, lrd, gl, gf, gh)               # one access per clock
+        @property one_user     = mutex(wr, rd, lwr, lrd, gl, gh)                   # one access per clock
         @property fetch_safe   = always(!stopped3 => !used)                        # a running machine keeps its fetch slot
         @property no_stray_write = always(!stopped3 => !mwe)                       # its program is never written while it runs
         @property we_needs_en  = always(mwe => men)
         @property en_when_used = always((used || need3) => men)
         @property gated_off    = always((!need3 && !imr && !used) => !men)         # no access, no SRAM clock
-        @property host_first   = always(wr => (!lwr && !lrd && !gl && !gf && !gh))
-        @property lane_next    = always((lwr || lrd) => (!gl && !gf && !gh))
-        @property lpe_next     = always(gl => (!gf && !gh))
-        @property fix_next     = always(gf => !gh)
+        @property host_first   = always(wr => (!lwr && !lrd && !gl && !gh))
+        @property lane_next    = always((lwr || lrd) => (!gl && !gh))
+        @property lpe_next     = always(gl => !gh)
         @property no_waste     = always((quiet && he_hit) => gh)                   # a free slot goes to the waiting request
         @property request_kept = always((he_hit && !gh) => next(he_wait))          # a request is not forgotten
         # ---- behaviour that is easy to get wrong (expected to FAIL: see README.md) ----
@@ -61,7 +58,6 @@ function pw_sram_port(; quiet_often::Bool=true)
         @property c_host_w = cover(wr)
         @property c_lane   = cover(lrd)
         @property c_lpe    = cover(gl)
-        @property c_fix    = cover(gf)
         @property c_he     = cover(gh)
         # ---- the lowest priority is served when the others pause ----
         @property he_served = leads_to(he_wait, gh)

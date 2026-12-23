@@ -1,0 +1,45 @@
+name: model
+# The Julia golden-model suites: the core function pw_step (jx/pw_core.jl), run as the cycle-accurate model, against
+# the protocol peer models, through the host SPI pins. They need Julia with JSON.jl and Python 3 (the assembler).
+on: [push, workflow_dispatch]
+jobs:
+  model:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v7
+
+      - name: Setup Julia
+        uses: julia-actions/setup-julia@v2
+        with:
+          version: '1'
+
+      - name: Setup python
+        uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+
+      - name: Install JSON.jl
+        run: julia --project=. -e 'using Pkg; Pkg.instantiate()'
+
+      - name: Core, USB, 10BASE-T, lane, coprocessor, learned engine, BIST
+        run: julia --project=. jx/test_protocols.jl
+
+      - name: Version 4.7 (XCHG, RX level)
+        run: julia --project=. jx/test_v47.jl
+
+      - name: Protocol compiler
+        run: julia --project=. jx/test_compiler.jl
+
+      - name: SPI and I2C targets
+        run: julia --project=. jx/test_targets.jl
+
+      - name: LIN, DMX512, MIDI, 1-Wire
+        run: julia --project=. jx/test_serial2.jl
+
+      - name: JTAG, SWD, SWO, PS/2
+        run: julia --project=. jx/test_debug.jl
+
+      - name: ITCH, OUCH
+        run: julia --project=. jx/test_finance.jl

@@ -32,11 +32,11 @@
 <text x="350.0" y="415.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Fast serial lane</text>
 <text x="494" y="415.0" font-size="12" fill="#333">LMODE ... LCRCCHK</text>
 <rect x="220" y="424" width="260" height="28" fill="#fdf3e7" stroke="#333" stroke-width="1.2"/>
-<text x="350.0" y="443.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">HE MAC</text>
+<text x="350.0" y="443.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Multiply-accumulate coprocessor</text>
 <text x="494" y="443.0" font-size="12" fill="#333">HEA, HEW, HEC</text>
 <rect x="220" y="452" width="260" height="28" fill="#fdf3e7" stroke="#333" stroke-width="1.2"/>
-<text x="350.0" y="471.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">FIX engine</text>
-<text x="494" y="471.0" font-size="12" fill="#333">FBUF ... FTAGN</text>
+<text x="350.0" y="471.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Reserved</text>
+<text x="494" y="471.0" font-size="12" fill="#333">formerly the FIX engine: read 0, ignore writes</text>
 <rect x="220" y="480" width="260" height="28" fill="#fdf3e7" stroke="#333" stroke-width="1.2"/>
 <text x="350.0" y="499.0" text-anchor="middle" font-size="13" font-weight="bold" fill="#111">Learned protocol engine</text>
 <text x="494" y="499.0" font-size="12" fill="#333">MODE ... PINS (16-bit registers)</text>

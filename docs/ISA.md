@@ -49,7 +49,8 @@ bit:  xchg pins, 1 side 0     ; clock falls: next bit out; the level the target 
 
 The input is sampled at the end of each bit instead of in its middle, so the target's output has a whole clock
 period, less the two-clock synchroniser, to settle. `jtag_ctrl` with `fast=true` uses it: TCK up to clock / 8.
-On version 4.6 bit 11 of `out` is ignored, so `xchg` there is a plain `out`.
+On version 4.6 bit 11 of `out` is ignored, so `xchg` there is a plain `out`. A program without `xchg` assembles to
+the same words on both versions: programs written for 4.6 run unchanged on 4.7.
 
 ## Jump conditions
 

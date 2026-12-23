@@ -1,7 +1,8 @@
 # Finance on the wire: ITCH / MoldUDP64 in, OUCH / SoupBinTCP out
 
 Two protocol-compiler families put a market-data feed handler and an order-entry risk gate on the state machines. They
-are software only: state-machine programs on the frozen silicon, compiled from a spec like any other protocol.
+are software only: state-machine programs on the unchanged core, compiled from a spec like any other protocol. They
+have been run only in simulation, on the golden model against the peers named below; no silicon exists.
 
 | family | SMs | what the chip does |
 |---|---|---|
@@ -9,7 +10,7 @@ are software only: state-machine programs on the frozen silicon, compiled from a
 | `ouch_soupbin_tx` | 1 (+1 with the throttle) | sends NASDAQ OUCH 4.2 Enter Orders as SoupBinTCP packets after a pre-trade risk check: max shares, an orders-per-window throttle and a kill input. A rejected order never reaches the wire |
 
 Code: `jx/pwc/protocols_finance.jl`. Example spec: `examples/protocols/finance.md` (and `.json`). Host tool:
-`tools/pwfin.py`. Tests: `jx/test_finance.jl`, with independent peers in `jx/peers_finance.jl`. How they were
+`tools/pwfin.py`. Tests: `jx/test_finance.jl`, with separately written peer models in `jx/peers_finance.jl`. How they were
 built, step by step: [user guide, Part III](USER_GUIDE.md#part-iii-with-the-protocol-compiler-itchmoldudp64-and-ouchsoupbintcp).
 
 The state machines cannot read SRAM, so all the processing happens in the SM program while the bytes arrive. Each

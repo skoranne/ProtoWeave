@@ -1,6 +1,17 @@
 # ProtoWeave verification
 
-Verification has four layers. Each checks the one below it against an independent reference.
+**No silicon exists.** Everything on this page is simulation, proof or a tool report on version 4.7 (the core
+without the FIX engine, 20 ns clock). The numbers were produced by the commands shown next to them.
+
+| layer | checked against | how far the reference is independent |
+|---|---|---|
+| 1. Julia model (`pw_step`) | peer models of each protocol, through the host SPI pins | separate code, written from the specifications by the same AI assistant as the design: a shared misreading of a specification would pass. The CAN peer uses the product's frame codec; USB full speed is a loopback |
+| 2. control blocks | temporal properties (`formal/props`, JuliaXLS `@properties`) | the properties are statements of intent; each model is tied to the Julia code by a comparison that is exhaustive for two blocks and sampled for four |
+| 3. generated Verilog | the Julia model, every output on every clock | none as to intent: the model is the design source. It checks the compiler (JuliaXLS, XLS) on the recorded stimuli |
+| 4. top level, RTL and gates | Python peers in cocotb, with IHP's SRAM model | separate code, same author as above; 9 tests |
+| 5. layout | the netlist (LVS), the timing constraints (STA), the layout rules (precheck), and the GDS on its own (section 5) | tools of other authors |
+
+What is **not** verified is listed in section 6.
 
 ## 1. Golden model (Julia): `jx/test_protocols.jl`
 
@@ -10,8 +21,8 @@ The design source, `pw_step` in `jx/pw_core.jl`, is the cycle-accurate model. `j
 - the pads and open-drain bus resolution with pull-ups;
 - a bit-level host SPI master.
 
-Every host access in the tests goes through the real host SPI pins. The protocol peers in `jx/peers.jl` are written
-independently of the design:
+Every host access in the tests goes through the host SPI pins of the model. The protocol peers in `jx/peers.jl` are
+written from the specifications, in code separate from the design:
 
 - a UART receiver (centre sampling, parity check) and transmitter (programmable baud, so it can be mismatched);
 - an SPI target in all four modes;
@@ -43,13 +54,34 @@ The peers also count bus contention.
 
 | fast serial lane, 10BASE-T at 40 MHz (5 testsets) | TX: preamble + frame + generated FCS + TP_IDL, decoded by the 802.3 receiver model, while an SM sends NLPs on the same pins; RX: 64 / 300 / 1000-byte frames at +-100 ppm with +-10 ns random jitter per edge, data and FCS check; bad FCS flagged; oversized frame truncated with the overflow flag; the `eth10_rxq` SM re-arming the lane for three frames; NRZI + bit stuffing + CRC16 (USB full-speed framing) loopback |
 
-Result: **130 / 130 pass** (`julia --project=<JuliaXLS> jx/test_protocols.jl`).
+`jx/test_protocols.jl` also includes the coprocessor (`test_cop.jl`), the learned protocol engine inside the core
+(`test_lpe_core.jl`) and the memory BIST (`test_bist.jl`).
+
+All suites (`julia --project=. jx/<file>`; the `model` CI job runs them):
+
+| suite | what | checks |
+|---|---|---:|
+| `test_protocols.jl` | the table above, coprocessor, learned engine, BIST | 176 |
+| `test_v47.jl` | `XCHG`, fast SPI and JTAG, the RX FIFO level, 4.6 programs unchanged | 160 |
+| `test_compiler.jl` | every generator of the protocol compiler, every example spec, the coverage page names every generator | 113 |
+| `test_serial2.jl` | LIN, DMX512, MIDI, 1-Wire | 787 |
+| `test_finance.jl` | ITCH / MoldUDP64 receiver, OUCH / SoupBinTCP sender | 186 |
+| `test_targets.jl` | SPI target, I2C target, controller and target on one chip | 290 |
+| `test_debug.jl` | JTAG, SWD, SWO, PS/2 | 442 |
+| | | **2,154, all pass** |
+
+`jx/test_matrix.jl` (UART, SPI, I2C and concurrency settings, 137 of 146 pass, 9 refused by the compiler as beyond
+the state machine's rate) writes the tables of [PROTOCOLS.md](PROTOCOLS.md).
+
+**Tests that must fail.** The suites contain negative cases (wrong parity, framing error, bad CRC, corrupted USB
+packet, wrong CAN identifier, oversized frame). No mutation run of the core has been made: there is no measurement
+of how many deliberately wrong cores these suites would catch.
 
 ### Protocol compiler: `jx/test_compiler.jl`
 
 Every generator of the protocol compiler ([PROTOCOL_COMPILER.md](PROTOCOL_COMPILER.md)) is compiled from a spec,
-loaded into the golden model through the host SPI port (the image's own register writes) and run against an
-independent peer (`jx/peers_generic.jl`, `jx/peers.jl`) or its partner protocol on another SM:
+loaded into the golden model through the host SPI port (the image's own register writes) and run against a peer
+model (`jx/peers_generic.jl`, `jx/peers.jl`) or its partner protocol on another SM:
 
 | testset | what is checked |
 |---|---|
@@ -62,80 +94,180 @@ independent peer (`jx/peers_generic.jl`, `jx/peers.jl`) or its partner protocol 
 | NoC (5) | AXI4-Stream, 4-phase, 2-phase and credit links between two SMs over the virtual pins with random host back-pressure: 40 transfers each, in order, none lost; 4-phase sequence and bundled-data stability; flits never exceed credits |
 | user protocol | `examples/protocols/ws2812.jl`: pulse widths and bit period of WS2812 data |
 
-Result: **90 / 90 pass** (`julia --project=<env with JSON.jl> jx/test_compiler.jl`).
+Every protocol family also has an example spec in `examples/protocols/`, and the suite compiles each of them.
 
-## 2. RTL equivalence (Julia model vs generated Verilog): `jx/trace_equiv.jl`
+Result: **113 / 113 pass** (`julia --project=. jx/test_compiler.jl`).
 
-Every golden-model test run records each clock's full input vector (pads, the falling-edge pad sample and SRAM read
-data) and full output vector (pads, SRAM address/write enable/write data). The MealyXLS vector test bench replays
-each trace on the JuliaXLS-generated `src/pw_core.v` in Icarus Verilog and compares all 73 output bits on every
-clock. Traces longer than 1.5 M clocks (the nominal-timing link-pulse runs) are not recorded; their behaviour is
-covered by the time-scaled runs and the RTL test.
+## 2. Temporal properties of the control blocks: `formal/props`
 
-Result: **37 traces (all testsets, including USB, link pulses and the fast lane), 5,266,396 clock cycles, 0
-mismatches**, on the RTL with the duplicated instruction register and again on the RTL with the third low-bit copy
-(`irc`).
+JuliaXLS has properties in the language of the design: `@system` describes a block, `@properties` states
+`always`, `never`, `leads_to`, `reachable`, `recoverable` and `deadlock_free` forms in the style of SMV and
+SystemVerilog assertions, and `check` decides them with an explicit-state engine and writes a Lean 4 certificate.
+Six control blocks have such properties: the FIFO, state-machine execution, the host SPI target, the pending host
+accesses, the SRAM port and the memory BIST.
 
-## 3. cocotb (RTL and gate level): `test/test.py`
+Result of `julia --project=<JuliaXLS> formal/props/run_all.jl` on this version: **248 properties hold, 26 are
+refuted, all 274 as the run expects**. The 26 are properties that must fail when their assumption is dropped (a FIFO
+without its callers' guards, a blocked instruction without a serving host) and two wrong properties of the SRAM
+port that are kept as findings. Lean checked 141 of the verdicts; the others are on models too large for the Lean
+export (engine only) or skipped by the run's limits. What each block's model is compared with, and the defects
+the properties found, are in [formal/props/README.md](../formal/props/README.md).
 
-This is the Tiny Tapeout test bench (`tb.v` plus the IHP SRAM behavioural model). It runs the top-level
-`tt_um_jxls_protoweave` with the real SRAM macro model, through the host SPI port, using the same assembler
-(`tools/pwasm.py`) and host library (`tools/pwhost.py`) that the demo board uses. Peers are written in Python.
+The other formal work ([FORMAL.md](FORMAL.md)): Lean proofs about three programs on a mirrored instruction-set
+semantics, and SymbiYosys invariants of the RTL. The SymbiYosys runs and the RTL-to-gates equivalence were made on
+RTL from before the 4.6 freeze and **have not been repeated since**; the equivalence was not closed there either
+(1,033 of 3,631 signals unproven).
+
+## 3. Generated Verilog against the Julia model: `jx/trace_equiv.jl`
+
+Every golden-model test run records each clock's full input vector (pads, the falling-edge pad sample, SRAM read
+data) and full output vector (pads, SRAM address, write enable, write data). A vector test bench replays each trace
+on the generated `src/pw_core.v` in Icarus Verilog and compares every output bit on every clock.
+
+Result on the 4.7 RTL of this commit (`julia --project=<JuliaXLS> jx/trace_equiv.jl <dir>`, then `<dir>/run.sh`;
+`PW_TESTS=jx/<suite>` chooses the suite):
+
+| traces of | traces | clocks | mismatches | left out as too long |
+|---|---:|---:|---:|---:|
+| `test_protocols.jl` | 53 | 8,618,500 | 0 | 7 (longer than 1.5 M clocks: the link-pulse runs at nominal timing) |
+| `test_v47.jl` | 63 | 2,322,496 | 0 | 0 |
+| `test_compiler.jl` | 32 | 1,988,532 | 0 | 0 |
+| `test_serial2.jl` | 28 | 12,409,948 | 0 | 0 |
+| `test_finance.jl` | 18 | 5,252,301 | 0 | 0 |
+| `test_targets.jl` | 166 | 11,650,760 | 0 | 0 |
+| `test_debug.jl` | 89 | 32,152,460 | 0 | 1 (longer than 4 M clocks) |
+| **all** | **449** | **74,394,997** | **0** | 8 |
+
+The eight runs left out have no replay. The seven of `test_protocols.jl` are link-pulse runs at the standard's
+millisecond intervals; the cocotb test of the link pulses (intervals scaled 16x) runs the same programs on the RTL.
+
+**What this shows.** The Verilog that JuliaXLS and XLS wrote behaves as the Julia function on these stimuli. The
+model is the design source, so the replay cannot find a mistake of intent; sections 1 and 2 are for that.
+
+## 4. cocotb, RTL and gate level: `test/test.py`
+
+The Tiny Tapeout test bench (`tb.v` and IHP's behavioural model of the SRAM macro) runs the top level
+`tt_um_jxls_protoweave` through the host SPI port, with the assembler (`tools/pwasm.py`) and host library
+(`tools/pwhost.py`) that a board would use. The peers are written in Python.
 
 | test | |
 |---|---|
-| test_host_interface | ID, IMEM write/readback, PINOUT |
+| test_host_interface | ID, IMEM write / read back, PINOUT |
 | test_uart_tx | 4 bytes 8N1 |
-| test_spi_loopback | MOSI->MISO loopback, 3 bytes |
-| test_i2c | write then repeated-START read from an I2C target model (SM2) |
+| test_spi_loopback | MOSI -> MISO loopback, 3 bytes |
+| test_i2c | write, then repeated-START read from an I2C target model (SM2) |
 | test_uart_8e1 | parity framing |
 | test_crc32 | against Python `zlib.crc32` (SM3) |
-| test_usb_ls | USB low-speed device: SETUP + DATA0 -> ACK, IN -> staged DATA1 -> host ACK (host SPI at clk/8) |
-| test_eth10_link_pulses | 10BASE-T link pulses, intervals scaled 16x: TX on SM0 looped back into RX on SM1; NLPs, then a code word |
-| test_lane_eth10_loopback | fast lane: a 60-byte frame from SM2's quarter, Manchester with FCS on uo0/uo1, looped into ui0 (both clock edges sampled by `project.v`), received into SM3's quarter; data, FCS and flags checked |
+| test_usb_ls | USB low-speed device: SETUP + DATA0 -> ACK, IN -> staged DATA1 -> host ACK |
+| test_eth10_link_pulses | 10BASE-T link pulses, intervals scaled 16x: TX on SM0 looped into RX on SM1 |
+| test_lane_eth10_loopback | fast lane: a 60-byte Manchester frame with FCS on uo0 / uo1, looped into ui0, received into SM3's quarter |
 
-Results: RTL **9 / 9 pass** (`make -B` in `test/`). Gate level, on the submission netlist with the sg13cmos5l cell
-models and the SRAM model (`test/run_gl.sh`, the same files as TT's gl_test action): **6 / 6 pass** (8x4 netlist;
-the USB, link-pulse and lane tests not yet run at gate level).
+| netlist | result |
+|---|---|
+| RTL (`make -B` in `test/`) | 9 / 9 |
+| place-and-route netlist with the cell models (`test/run_gl.sh`, the files of TT's gl_test action) | 9 / 9 |
+| netlist extracted from the GDS (section 5) | 9 / 9 pass |
 
-## 4. Physical sign-off
+Not run at the top level or at gate level: the coprocessor, the learned engine, the BIST, the protocol compiler's
+images. They have the model suites and the trace replay only.
 
-Flow: TT's `tt_tool.py --create-user-config`, then LibreLane **3.1.0rc1 in its official image**
-(`ghcr.io/librelane/librelane:3.1.0rc1`, OpenROAD 26.4, Magic 8.3.706, Netgen 1.5.333), which is what
-`tt-gds-action@ttihp27a` runs for ihp-sg13cmos5l. PDK IHP-Open-PDK e73adb40. Constraints: `src/protoweave.sdc`
-(22 ns clock, 0.25 ns uncertainty, ±5 % derate, I/O budgets of the TT mux). `src/config.json`: placement
-density 50 %, synthesis buffers kept.
+## 5. Physical sign-off
+
+Flow: Tiny Tapeout's `tt_tool.py`, LibreLane 3.1.0rc1 in its official image (OpenROAD, Magic, Netgen, KLayout),
+PDK IHP SG13CMOS5L, 8x4 tiles. Constraints: [`src/protoweave.sdc`](../src/protoweave.sdc), 20 ns clock (50 MHz),
+0.25 ns setup and 0.05 ns hold uncertainty, 5 % derate. Every number below is in
+[`signoff/metrics.json`](signoff/metrics.json) and [`signoff/sta_summary.rpt`](signoff/sta_summary.rpt), the flow's
+own files of this build. The flow is deterministic across hosts: on the previous 4.7 build an aarch64 and an x86_64
+host gave the same slacks to 0.1 ps.
 
 | check | result |
 |---|---|
-| setup, slow 1.08 V 125 C | WNS **+1.56 ns** at 22 ns (Fmax about 48.9 MHz worst case) |
-| setup, typical 1.20 V 25 C | WNS +3.25 ns (about 53 MHz) |
-| setup, fast 1.32 V -40 C | WNS +4.02 ns |
-| hold, all corners | WNS +0.10 ns (fast corner), 0 violations |
-| detailed routing | 0 DRC violations |
-| LVS (Netgen) | circuits match, 0 errors |
-| antenna | 1 violating net (warning) |
-| power (vectorless, as reported by the flow) | 14.3 mW |
+| setup, slow corner (1.08 V, 125 C) | +2.37 ns, 0 violations |
+| setup, typical (1.20 V, 25 C) / fast (1.32 V, -40 C) | +8.27 ns / +8.82 ns |
+| hold, fast corner | **+0.10 ns**, 0 violations |
+| hold, typical / slow | +0.21 ns / +0.38 ns |
+| detailed routing | 0 violations |
+| LVS (Magic extraction, Netgen) | match, 0 errors |
+| antenna | 0 violating nets (96 antenna cells) |
+| Tiny Tapeout precheck (KLayout DRC deck, pins, boundary, cell names) | passed |
+| cells | 31,086 standard cells (4,087 flip-flops, 94 clock gates, 7,531 timing and clock buffers) and the SRAM macro; 60,623 fill and decap |
+| cell area, utilisation | 511,048 µm², 47.9 % |
+| wire length, vias | 1.96 m, 224,692 |
+| power as the flow reports it (vectorless) | 16.1 mW |
 
-The table is for the current RTL (lane with registered SRAM access, duplicated instruction register, low-bit copy),
-run J in `tools/timing/README.md`. The TT precheck (KLayout DRC deck, pins, boundary, cell names: 10 / 10 on the
-earlier layout) runs in the GitHub GDS action on every push. 50 MHz, the rate the examples and default dividers
-use, has timing margin at the typical corner but not at the slow (1.08 V, 125 C) one.
+**The margin is small where it matters.** Hold closes with 0.10 ns at the fast corner, after 2,538 hold buffers. The
+cause is about 0.5 ns of clock skew between flip-flops on the clock tree and flip-flops behind a clock gate (every
+group of flip-flops with a common enable has one). A margin of 0.05 ns after global routing left three violations;
+the build uses 0.15 ns. A re-harden with another tool version can move this.
 
-Open items:
-- 63 max-slew and 20 max-cap warnings remain (LibreLane warnings, not sign-off errors).
-- `RUN_IRDROP_REPORT` is off: with this LibreLane release, PSM reports the TT SRAM stripe recipe as shorted to the
-  macro's Metal4 OBS band, and TT's own ttihp-cmos5l-sram-example fails the same way. The macro GDS has no Metal4
-  under the stripes there and LVS is clean. The same layout's IR drop with the previous OpenROAD release was
-  0.18 mV worst.
-- The precheck ran locally with KLayout 0.30.12 (TT pins 0.30.4 through Nix); the GitHub action re-runs it.
+**Checks that are off, downgraded or noisy**, with the flow's own counts:
 
-## Tool and AI use
+| item | state | why it is accepted here |
+|---|---|---|
+| OpenROAD PSM power-grid check | 12,839 violations as warnings, among them `Unconnected instance sram0/VDD!`; `ERROR_ON_PDN_VIOLATIONS` off | PSM does not follow the Tiny Tapeout SRAM stripe recipe (TT's own SRAM example fails the same way). The supplies are checked on the GDS instead: section 5.1 |
+| IR-drop report | off (`RUN_IRDROP_REPORT`) | needs the same PSM grid; **no IR-drop number exists for this build** |
+| Magic DRC, KLayout DRC, KLayout XOR in the flow | off: Tiny Tapeout's generated configuration turns them off | the precheck runs the KLayout DRC deck on the final GDS |
+| Magic illegal overlaps | 46, as warnings (Tiny Tapeout's configuration does not make them errors) | not looked into one by one; LVS, the precheck's DRC and the checks of section 5.1 pass |
+| max slew / max capacitance / max fan-out | 3 / 6 / 5 violations | design-rule limits, not timing failures: slew at the slow corner only, capacitance 6 at the fast and 4 at the other corners |
+| lint | 1 warning | |
+| yosys equivalence step (`RUN_EQY`) | off | section 2 |
 
-- JuliaXLS (Julia -> XLS IR -> Verilog) generated the RTL from `jx/pw_core.jl`. The same function is the golden
-  model, so the model and the RTL cannot drift apart.
-- Icarus Verilog, cocotb, LibreLane/OpenROAD/Yosys/KLayout/Magic/Netgen (official LibreLane image for hardening; iic-osic-tools container for simulation) and the TT
-  support tools (precheck).
-- An AI coding assistant (Claude) wrote large parts of the Julia core, assembler, programs, test benches and
-  documentation under the author's direction. The results above are what the tools report; nothing was
-  hand-edited in the generated Verilog.
+### 5.1 The GDS on its own: supplies, shorts, SRAM ports, and a simulation of what is in it
+
+The flow's LVS takes the macro and the cells as black boxes, and its power-grid check does not work on this design.
+The scripts of [`tools/layout`](../tools/layout/README.md) extract all metal and via layers of the final GDS, the
+inside of the macro included, and check what usually goes wrong with a macro:
+
+| check | result |
+|---|---|
+| nets that carry a supply and a ground label | 0 |
+| top-level `VPWR` / `VGND` | one net each |
+| SRAM supplies | `VDD!` and `VDDARRAY!` on `VPWR`, `VSS!` on `VGND` |
+| labelled supply nets of any cell that do not reach `VPWR` / `VGND` | 0 |
+| placed cells with supply on `VPWR` and ground on `VGND` | 91,710 of 91,710 |
+| SRAM signal ports found in the layout / reaching no other cell | 190 / 0 |
+| cells found in the GDS | 31,087: 4,087 flip-flops, 94 clock gates, 1 SRAM, as in the flow's report |
+| pins that are no port of the cell model, open inputs, nets with two drivers, nets without a driver | 0, 0, 0, 0 |
+| cocotb gate-level suite on the netlist extracted from the GDS | 9 / 9 pass |
+| net cross-check of the DEF and the cell layouts (MAGPARSER `db_netxcheck`): 30,819 nets, 5.27 M shapes | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
+
+The checks can fail: a Metal4 bar across the power stripes, the removal of the power shapes over the macro and the
+deletion of one routing via are each reported.
+
+Limits: no devices are extracted, so the inside of each cell and of the macro is IHP's; unlabelled metal inside
+the macro is not checked; the simulation uses the cell models' delays, not the extracted parasitics (those are in
+the static timing analysis); no SDF-annotated simulation has been run.
+
+## 6. Not verified
+
+- **Anything on hardware.** No chip, no FPGA prototype, no measurement.
+- **Analogue behaviour**: pad levels, the 10BASE-T and USB line drivers (external parts), the SRAM's timing
+  beyond its library model.
+- **RTL against gates by proof.** Gate-level simulation of nine tests only.
+- **IR drop** (above).
+- **The clock of the demo board.** The board's RP2350 generates it. 10BASE-T needs 40 MHz within 100 ppm (a
+  dedicated oscillator) and USB full speed 48 MHz; neither was tried on a board.
+- **Protocol conformance.** No protocol was run against a certified implementation or a compliance suite; USB,
+  CAN and Ethernet are checked against models written for this project.
+- **The learned protocol engine** against a real device: it learned from simulated device models.
+- **Mutation coverage** of the test suites.
+
+## 7. Tools and AI use
+
+- **JuliaXLS** (the author's Julia high-level-synthesis framework; not public at the time of writing) generated
+  `src/pw_core.v` from `jx/pw_core.jl` through XLS (`opt_main`, `codegen_main`, release 11114), and provides the
+  property checker of section 2. Nothing in the generated Verilog was edited by hand.
+- Icarus Verilog and cocotb (simulation); LibreLane, OpenROAD, Yosys, Magic, Netgen, KLayout (hardening); the Tiny
+  Tapeout support tools (precheck); Lean 4; SymbiYosys; MAGPARSER (the author's layout engine) for the net
+  cross-check.
+- **AI.** Anthropic's Claude, through Claude Code (models Claude Opus 5.5 and Claude Fable 5.2), wrote most of the
+  Julia source of the core, the assembler, the protocol programs, the compiler's generators, the peer models, the
+  tests, the flow and check scripts and the first drafts of the documents, and ran the tools. Each commit carries
+  its co-author line. The author set the architecture and the goals, chose and rejected features, wrote JuliaXLS
+  and decides what the repository claims.
+- **How the AI's work was checked.** By the layers of this page, each reproducible with the command given. The
+  properties of section 2 found defects that the tests had not. Before submission, three AI reviewers without
+  access to the development history were asked to find reasons this entry would lose; the limits stated on this
+  page and the removal of several claims come from that review.
+- **What that leaves open.** The peer models and the design have one author, so an error common to both is
+  possible. No person has read the generated Verilog line by line.

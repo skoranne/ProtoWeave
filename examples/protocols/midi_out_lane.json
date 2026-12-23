@@ -1,0 +1,9 @@
+{
+  "clock_hz": 50000000,
+  "channels": [
+    {"name": "synth", "protocol": "midi_tx", "pins": {"tx": "uo0"}},
+    {"name": "link", "protocol": "lane", "pins": {"tx_p": "uo2", "tx_n": "uo3", "rx_p": "ui1"},
+     "code": "manchester", "bit_rate": 5000000, "sync": 3579117568, "sync_mask": 4294901760,
+     "crc": {"poly": 3988292384, "init": 4294967295, "check": 3736805603, "bytes": 4, "tx_append": true}}
+  ]
+}

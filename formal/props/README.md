@@ -13,8 +13,10 @@ julia --project=<JuliaXLS> formal/props/run_all.jl fifo bist       # some blocks
 PW_QMAP_SWEEP=1 julia --project=<JuliaXLS> formal/props/host_pending.jl   # all 256 QMAP values
 ```
 
-`JULIAXLS` (default `~/GITHUB/bsc_julia`) names the JuliaXLS checkout; `--project` is needed only for
-`JSON.jl`, which the simulator of the golden model loads. Lean files go to `formal/props/build/` (ignored).
+Set `JULIAXLS` to a JuliaXLS checkout. JuliaXLS is the author's Julia high-level-synthesis framework
+(https://juliaxls.ai); its source is not public at the time of writing, so these runs cannot be repeated without
+it. `--project` is needed only for `JSON.jl`, which the simulator of the golden model loads. Lean files go to
+`formal/props/build/` (ignored).
 
 ## How a model is tied to the design
 
@@ -44,7 +46,7 @@ for a three-word range). The others are tests of the abstraction, not proofs of 
 | `sm_exec.jl`, TX side / RX side | 26 each | all proved except the covers of the other side, Lean. Both FIFOs together: 26 proved (16,200 states, engine only) |
 | `host_spi.jl` | 23 | all proved, Lean |
 | `host_pending.jl` | 12 + 9 | all proved for a QMAP that is a permutation (16,516 and 8,244 states, engine only: too many states for the Lean export) |
-| `sram_port.jl` | 21 | 19 proved, 2 refuted on purpose (below), Lean |
+| `sram_port.jl` | 19 | 17 proved, 2 refuted on purpose (below), Lean |
 | `bist.jl` | 16 (+2) | all proved, Lean; the march takes exactly 10 grants per word |
 
 Highlights:
@@ -59,7 +61,8 @@ Highlights:
   and the pop before it.
 - **The SRAM slot of a running machine is never taken** and its program is never written
   (`sram_port.jl`); one access per clock; the SRAM enable is on exactly when an access is made; the lowest
-  priority (HE / MBIST) is served whenever the others pause, and its request is not forgotten.
+  priority (the multiply-accumulate coprocessor or the MBIST, on one shared input) is served whenever the others
+  pause, and its request is not forgotten.
 - **The march terminates** on any grant pattern in which the port is granted again and again (`bist.jl`), never
   leaves the programmed range, reads before it writes each word, and compares every granted read.
 
@@ -90,7 +93,7 @@ Highlights:
 ## Not covered
 
 The fast serial lane (`loom_step`: line coding, stuffing, CRC, end of packet), the learned protocol engine,
-the FIX and HE coprocessors, the pin multiplexing in `pad_out`, the data path of the state machines, and
+the multiply-accumulate coprocessor, the pin multiplexing in `pad_out`, the data path of the state machines, and
 clock-divider arithmetic. The models are of the Julia golden model; links ③ and ⑤ of `docs/FORMAL.md` carry
 that to RTL and gates. The SM execution, host SPI, pending-slot and SRAM-port models are tied to the golden
 model by testing, not by proof.

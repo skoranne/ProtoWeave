@@ -76,9 +76,9 @@
 
   <!-- arbiter + SRAM -->
   <rect x="370" y="330" width="380" height="88" rx="6" class="mem"/>
-  <text x="560" y="352" text-anchor="middle" class="t">SRAM multiplexer (fixed priority, 7 clients)</text>
+  <text x="560" y="352" text-anchor="middle" class="t">SRAM multiplexer (fixed priority, 6 clients)</text>
   <text x="560" y="372" text-anchor="middle" class="s">1 host program access  ·  2 fast lane  ·  3 learned engine</text>
-  <text x="560" y="388" text-anchor="middle" class="s">4 FIX engine  ·  5 HE MAC / MBIST (shared leg)  ·  6 instruction fetch</text>
+  <text x="560" y="388" text-anchor="middle" class="s">4 multiply-accumulate / MBIST (shared input)  ·  5 instruction fetch</text>
   <text x="560" y="404" text-anchor="middle" class="s">non-fetch clients use the fetch slot of a stopped SM's quarter</text>
   <rect x="370" y="438" width="380" height="84" rx="6" class="mem"/>
   <text x="560" y="462" text-anchor="middle" class="t">Program / data SRAM, 1024 x 32 (4 KB)</text>
@@ -132,11 +132,11 @@
 
   <!-- coprocessors -->
   <rect x="140" y="390" width="190" height="96" rx="6" class="acc"/>
-  <text x="235" y="412" text-anchor="middle" class="t">Coprocessors</text>
-  <text x="235" y="432" text-anchor="middle" class="s">linear HE MAC (mod 2^32)</text>
-  <text x="235" y="448" text-anchor="middle" class="s">FIX engine: parse, finalize,</text>
-  <text x="235" y="464" text-anchor="middle" class="s">auto-reply on the lane</text>
-  <text x="235" y="480" text-anchor="middle" class="s">regs 0x493-0x49F</text>
+  <text x="235" y="412" text-anchor="middle" class="t">Coprocessor</text>
+  <text x="235" y="432" text-anchor="middle" class="s">vector multiply-accumulate</text>
+  <text x="235" y="448" text-anchor="middle" class="s">(mod 2^32)</text>
+  <text x="235" y="464" text-anchor="middle" class="s">regs 0x493-0x495</text>
+  <text x="235" y="480" text-anchor="middle" class="s">0x496-0x49F reserved</text>
   <line x1="332" y1="430" x2="368" y2="400" class="wb" marker-end="url(#a)" marker-start="url(#a)"/>
 
   <!-- BIST -->

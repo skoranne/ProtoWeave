@@ -11,14 +11,15 @@ pure Julia function, `pw_step(s::Top, i::TopIn) -> (Top, TopOut)` in `jx/pw_core
 
 ## Commands
 
-`<JuliaXLS>` is a checkout of the JuliaXLS package (not in this repo). Only the RTL build, trace replay and the
-`sky130/` and `tools/lsyn_area.jl` flows need it. The golden-model tests and the protocol compiler need only an
+`<JuliaXLS>` is a checkout of the JuliaXLS package (the author's Julia high-level-synthesis framework,
+https://juliaxls.ai; not in this repo, and its source is not public at the time of writing). Only the RTL build,
+trace replay, `formal/props` and the `sky130/` and `tools/lsyn_area.jl` flows need it. The golden-model tests and the protocol compiler need only an
 environment with `JSON.jl`, plus `python3` on `PATH` (the Julia side shells out to `tools/pwasm.py`).
 
 ```sh
 # Golden model (Julia). Each file is a script of nested @testsets; there is no name filter.
 julia --project=<env> jx/test_protocols.jl     # core + USB + 10BASE-T + lane; also includes the three files below
-julia --project=<env> jx/test_cop.jl           # coprocessors (HE MAC, FIX)        } run alone, or as part of
+julia --project=<env> jx/test_cop.jl           # multiply-accumulate coprocessor   } run alone, or as part of
 julia --project=<env> jx/test_lpe_core.jl      # learned protocol engine in core   } test_protocols.jl
 julia --project=<env> jx/test_bist.jl          # MBIST / logic BIST / repair       }
 julia --project=<env> jx/test_compiler.jl      # protocol compiler
@@ -84,23 +85,31 @@ behaviour, and every recorded trace must still match.
 (`sm_step`). Each clock the head executes one instruction and moves to the tail, so every SM steps once every
 `NSM = 4` clocks. Tests and peers scale all bit periods by `TS = NSM`. The program SRAM is read for the SM
 two places behind the head and its output is registered, so the SRAM access time is not in the execute path.
+The four SMs are not four sets of flip-flops: their state rotates through the four ring stages, so a fault in a
+ring stage or in the datapath affects all four (the logic BIST detects it, FENCE cannot work around it).
 
-**One SRAM, many clients.** A single 1024 x 32 macro (address = `sm << 8 | pc`) holds the four programs. Through
-one fixed-priority multiplexer it also serves host program access, the fast lane's frame buffers, the learned
-engine's tables, the FIX buffers, and the HE MAC, whose input the MBIST shares. A quarter is only usable as a buffer
-when its SM is stopped. `src/project.v` is the hand-written TT top: the core plus the SRAM macro and pin wiring.
+**One SRAM, six clients.** A single 1024 x 32 macro (address = `sm << 8 | pc`) holds the four programs. One
+fixed-priority multiplexer serves instruction fetch, host program access, the fast lane's frame buffers, the learned
+engine's tables, the multiply-accumulate coprocessor, and the memory BIST, which shares the coprocessor's input (they
+never run together). A quarter is only usable as a buffer when its SM is stopped. `src/project.v` is the
+hand-written TT top: the core plus the SRAM macro, pin wiring and the reset synchroniser (`rst_n` is asserted
+asynchronously and released on a clock edge).
 
 **Blocks beside the barrel**, all inside `pw_step`:
 - `Loom` (`loom_step`): the fast serial lane, a full-clock-rate SERDES (NRZ / NRZI / Manchester, stuffing, sync
-  word, CRC) for USB full speed and 10BASE-T frames.
-- `jx/pw_cop.jl`: linear homomorphic-encryption MAC (LWE mod 2^32) and the FIX tag=value engine.
+  word, CRC) for USB full-speed framing and 10BASE-T frames.
+- `jx/pw_cop.jl`: the vector multiply-accumulate coprocessor (mod 2^32). Write "multiply-accumulate", never "MAC"
+  alone. It can serve as the linear part of an LWE homomorphic scheme; no security level is claimed. The FIX engine
+  that sat here was removed in 4.7: globals 22-31 (`0x496-0x49F`) read 0 and ignore writes, and `tools/pwcop.py` has
+  no FIX helpers.
 - `jx/learn/lpe.jl`: the learned protocol engine. `jx/learn/` also has its stand-alone study and host search.
-- `jx/pw_bist.jl`: March C- memory BIST, per-SM MISR signatures, QMAP quarter remap and FENCE.
+- `jx/pw_bist.jl`: March C- memory BIST with a bad-block map, a go/no-go MISR signature, QMAP quarter remap and
+  FENCE (holds an SM stopped).
 
 **Host interface.** Everything is configured over a bit-level SPI target (`Host`) on `ui[7:5]` / `uo[7]`. Host
 writes to an SM are held in one pending slot and applied when that SM comes round. Address map: `0x000-0x3FF`
-program memory, `0x400-0x43F` SM registers, `0x480-0x49F` globals, lane and coprocessors, `0x4A0-0x4AF` learned engine, `0x4B0+`
-BIST. Pins are one 32-entry space: 0-7 `uio`, 8-15 `uo`, 16-23 `ui`, 24-31 virtual. Full register map and ISA:
+program memory, `0x400-0x43F` SM registers, `0x480-0x495` globals, lane and coprocessor, `0x496-0x49F` reserved,
+`0x4A0-0x4AF` learned engine, `0x4B0+` BIST. Pins are one 32-entry space: 0-7 `uio`, 8-15 `uo`, 16-23 `ui`, 24-31 virtual. Full register map and ISA:
 `docs/ARCHITECTURE.md`, `docs/DATASHEET.md`, `docs/ISA.md`.
 
 **Test structure.** `jx/pw_sim.jl` (`PWSim`) wraps `pw_step` with the SRAM model, wired-bus resolution with
@@ -120,5 +129,13 @@ independently from the protocol specifications and are pushed onto `sim.peers` t
   host-side halves of individual protocols (framing, CRCs, FIFO formats).
 
 **Adding a protocol** normally touches no hardware: a generator in `jx/pwc/`, a peer in `jx/peers_*.jl`, a test file,
-and a row in `docs/PROTOCOLS.md`. The silicon is frozen for the submission; changes to `jx/pw_core.jl` mean
-regenerating the RTL, replaying all traces, and re-running the TT CI for timing.
+and a row in `docs/PROTOCOLS.md`. Changes to `jx/pw_core.jl` mean regenerating the RTL, replaying all traces, and
+re-running the TT CI for timing.
+
+**Version.** The core is 4.7 (`PW_VERSION = 0x00040700`). Against 4.6 it adds the XCHG instruction (an OUT that also
+shifts the pins in, in the same step) and the RX FIFO level in the RX read word, has the reset synchroniser in
+`src/project.v`, sets the lane receiver's done / CRC-good flags one clock after the frame end, and has no FIX
+engine. Programs and compiler images written for 4.6 run unchanged on 4.7.
+
+**No silicon exists.** Every result is simulation (golden model, RTL, gate-level netlist) or a check of the
+place-and-route flow. Do not write "measured" or "the chip does" for anything that implies hardware.
