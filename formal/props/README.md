@@ -14,7 +14,7 @@ PW_QMAP_SWEEP=1 julia --project=<JuliaXLS> formal/props/host_pending.jl   # all 
 ```
 
 Set `JULIAXLS` to a JuliaXLS checkout. JuliaXLS is the author's Julia high-level-synthesis framework
-(https://juliaxls.ai); its source is not public at the time of writing, so these runs cannot be repeated without
+(https://juliaxls.ai); it is not public, so these runs cannot be repeated without
 it. `--project` is needed only for `JSON.jl`, which the simulator of the golden model loads. Lean files go to
 `formal/props/build/` (ignored).
 

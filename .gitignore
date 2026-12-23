@@ -20,3 +20,5 @@ formal/yosys/build/
 formal/**/build/
 .claude/
 Manifest.toml
+test/thirdparty/sim_build
+test/thirdparty/results.xml

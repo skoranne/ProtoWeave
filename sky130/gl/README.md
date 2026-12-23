@@ -2,7 +2,7 @@
 
 The SKY130 test chip (JuliaXLS + Physical flow, `../run_sky130.jl`) is signed off by simulating the routed netlist
 with SPEF-derived delays against the RTL, on the golden-model test traces. Generic tools and the explanation of each
-step: `tools/postroute_sim/` of the JuliaXLS repository (README there; not public at the time of writing).
+step: `tools/postroute_sim/` of the JuliaXLS repository (README there; not public).
 
 1. `julia --project=<JuliaXLS> dump_traces.jl vec2`: the 55 golden-model traces of `jx/test_protocols.jl` as
    per-clock vectors (`ui uio | uo uio_out uio_oe | ein`, hex).

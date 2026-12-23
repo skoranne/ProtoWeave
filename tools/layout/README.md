@@ -49,7 +49,7 @@ db_def2oasis runs/wokwi/final/def/tt_um_jxls_protoweave.def lake.oas --lef tech.
 db_netxcheck lake.oas errors.oas --csv errors.csv
 ```
 
-## Results on the 4.7 build (20 ns, without the FIX engine)
+## Results on the 4.8 build (20 ns)
 
 | check | result |
 |---|---|
@@ -57,15 +57,15 @@ db_netxcheck lake.oas errors.oas --csv errors.csv
 | top-level nets named `VPWR` / `VGND` | 1 / 1 |
 | SRAM supplies | `VDD!` and `VDDARRAY!` on `VPWR`, `VSS!` on `VGND` |
 | labelled supply nets of any cell not on `VPWR` / `VGND` | 0 |
-| placed cells with supply on `VPWR` and ground on `VGND` | 91,710 of 91,710 (31,086 logic cells, 60,623 fill and decap, the macro) |
+| placed cells with supply on `VPWR` and ground on `VGND` | 91,660 of 91,660 (33,215 logic cells, 58,444 fill and decap, the macro) |
 | SRAM signal ports found in the layout / reaching no other cell | 190 / 0 |
-| cells in the netlist from the GDS | 31,087: 4,087 flip-flops, 94 clock gates, 1 SRAM; the counts of the flow's report |
+| cells in the netlist from the GDS | 33,216: 4,233 flip-flops, 100 clock gates, 1 SRAM; the counts of the flow's report |
 | pins that are no port of the model, open inputs, nets with two drivers, nets without a driver | 0, 0, 0, 0 |
 | cocotb gate-level suite on the netlist from the GDS | 9 / 9 pass |
-| net cross-check (30,819 DEF nets, 5.27 M shapes, 864,487 pin probes) | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
+| net cross-check (32,876 DEF nets, 5.37 M shapes, 865,517 pin probes) | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
 | a Metal4 bar across the power stripes (`mutate=short`) | reported: one net carries `VPWR` and `VGND` |
 | the power shapes over the macro removed (`mutate=open`) | reported: `VDD!`, `VDDARRAY!`, `VSS!` of the macro not connected |
-| one routing via deleted (`mutate_gds.py`, the 50,000th `Via2_YX`) | reported: a net with one load and no driver |
+| one routing via deleted (`mutate_gds.py`, the 50,000th `Via2_YX`; the three fault injections were run on the 4.7 layout) | reported: a net with one load and no driver |
 
 The extraction of the GDS takes 12 s, the cross-check 5 s.
 
@@ -75,7 +75,7 @@ The extraction of the GDS takes 12 s, the cross-check 5 s.
   behind them. Nothing here extracts devices, so the inside of a standard cell and of the SRAM is IHP's.
 - **Unlabelled metal inside the macro** is not checked: a rail of the macro that carries no label and is not tied
   to a labelled one would not be reported.
-- **No parasitics in the simulation.** The netlist from the GDS is simulated with the cell models' own delays.
+- **No parasitics in the simulation.** The netlist from the GDS is simulated functionally, without delays.
   Timing with the extracted parasitics is the flow's static timing analysis (three corners, SPEF); a simulation
   with the SDF annotated has not been run.
 - **Wells, substrate and tap connections** are not checked (the precheck's KLayout DRC covers the layout rules).

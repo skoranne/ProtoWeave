@@ -123,6 +123,7 @@ class ProtoWeave:
         return [w & 0xFFFF for w in self.read(sm_addr(sm, "rxfifo"), n, inc=False)]
 
     def drain(self, sm, n=5):
-        """Core version 4.7: read the RX FIFO in one streaming transfer of n words, without asking for the level first.
-        Each read word carries the FIFO level before its pop in bits [18:16]; words with level 0 are not valid."""
-        return [w & 0xFFFF for w in self.read(sm_addr(sm, "rxfifo"), n, inc=False) if (w >> 16) & 7]
+        """Up to n words from the RX FIFO: the level first, then no more words than it says. (Core 4.7 and 4.8 also carry
+        the level in each read word, but a read of an empty FIFO still pops: a word arriving during it would be lost.)"""
+        k = min(n, self.rx_level(sm))
+        return self.pop(sm, k) if k else []

@@ -7,7 +7,7 @@ controllers. Everything lives under `formal/`.
 
 **Status for version 4.7.** Links ① and ② are about programs and the instruction set, not about the RTL. The Lean
 mirror of the instruction set does not have the `XCHG` bit that 4.7 added; the three programs proved here do not use
-it. Link ③ is now the trace replay of [VERIFICATION.md](VERIFICATION.md), section 3, which is run on 4.7. Links ④
+it. Link ③ is now the trace replay of [VERIFICATION.md](VERIFICATION.md), section 3, which is run on 4.8. Links ④
 (SymbiYosys) and ⑤ (equivalence) were last run on RTL from before the 4.6 freeze and have not been repeated; ⑤ was
 never closed. The temporal properties of the control blocks, written later with JuliaXLS's `@system` /
 `@properties` / `check` and run on 4.7, are in [`formal/props`](../formal/props/README.md).

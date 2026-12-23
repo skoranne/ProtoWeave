@@ -43,7 +43,7 @@ Before this change it was 100 % in every case.
 | One SPI controller at 1.5 MHz (its maximum at 50 MHz), sending continuously | 12.0 % |
 
 **Checking that nothing reads a disabled SRAM.** The golden model has a switch, `PW_MEN_X=1`, that returns garbage
-instead of the held value whenever `men` is off. All 285 golden-model tests pass with it on and with it off. The
+instead of the held value whenever `men` is off. The golden-model tests pass with it on and with it off (176 of `jx/test_protocols.jl`). The
 Verilog replay compares `men` on every clock.
 
 ## 2. Clock gating (in synthesis)
@@ -61,7 +61,7 @@ Yosys turns those into enables. Those registers are:
 - the pin registers.
 
 **Sweep over the minimum group width** (synthesis of the 4.6 RTL, which had 4,809 flip-flops with the FIX engine;
-IHP typical library. The 4.7 layout has 94 clock gates on 1,491 of 4,087 flip-flops):
+IHP typical library. The 4.8 layout has 100 clock gates on 1,591 of 4,233 flip-flops):
 
 | Minimum width | Clock gates | Flip-flops gated | Cell area (µm²) |
 |---|---|---|---|

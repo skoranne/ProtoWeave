@@ -5,24 +5,24 @@ pad, the other detects that carrier on an input pin. The carrier is on/off keyed
 lane drives, and the detector's result is a virtual pin, so the protocols themselves do not change: a UART program
 that wrote to a pad writes to the key, and one that read a pad reads the virtual pin.
 
-This is on the branch `radio/ro-link`, not in the submission (`main`, `silicon/v4.7`): it changes the core, and with it
-the 8x4 tile closes timing at 45.45 MHz (22 ns), not at 50 MHz (Results).
+It is part of version 4.8 and closes timing in the 8x4 tile at 50 MHz, since the FIX engine left room for it (Results).
+The link has been simulated from the RTL of two chips down to the extracted layout of the transmitter
+([below](#the-link-in-three-stages)); there is no silicon, antenna or board.
 
 ## Is it practical
 
 | Part | Verdict |
 |---|---|
 | Transmit | Practical. A ring oscillator of standard cells, an AND gate and a pad are a transmitter; the pad supply sets the swing. |
-| Tuning | Practical, and needed. The ring's frequency differs 2.4 : 1 between the fast and the slow corner, so each chip measures its own oscillator against its crystal clock and corrects it. One step is 1.1 % at 13.56 MHz. |
+| Tuning | Practical, and needed. The ring's frequency differs 2.4 : 1 between the fast and the slow corner, so each chip measures its own oscillator against its own clock and corrects it. One step is 1.1 % at 13.56 MHz. |
 | Receive, logic | Practical. A counter over a window tells a carrier of the right frequency from noise and from other transmitters. |
 | Receive, sensitivity | The limit. A digital input pad is a comparator with a fixed threshold, not a radio front end: the antenna voltage has to swing across that threshold. |
-| Fit in the 8x4 tile | Yes at 45.45 MHz (22 ns clock): the whole flow passes. Not at 50 MHz: the slow-corner setup check fails by about 1 ns, because the tile was nearly full without it. |
-| Range | Estimated, not measured: centimetres to a few tens of centimetres with two tuned loops and passive parts only (the regime of NFC, same band). Metres need a comparator or a transistor ahead of the input pin. |
+| Fit in the 8x4 tile | Yes, at 50 MHz, on the core without the FIX engine. With that engine the tile was too full and closed only at 45.45 MHz. |
+| Range | Simulated, not measured: about 6 cm with a fixed bias divider, 9 cm with a trimmed one, for two tuned 25 mm loops and passive parts only; nothing at 20 cm. More needs a comparator or a transistor ahead of the input pin. |
 
-What is established here is the logic, by simulation at three levels (golden model with two chips, generated RTL by
-trace replay, top level with the oscillator in cocotb), and the oscillator's frequency range from the routed layout. What is not: everything analog. The
-pad's threshold, hysteresis and bandwidth, the oscillator's drift with temperature and supply, and the field
-strength have not been measured, and no silicon exists. The air in the tests is a model of the detector's input.
+What is established here, all by simulation: the logic at three levels, the ring and the pads as transistors, and data
+crossing between two chips through a pair of coupled loops. What is not: anything measured, and the field of a real
+antenna; distances below come from a textbook coupling formula.
 
 ## Hardware
 
@@ -31,17 +31,18 @@ delay cells in a loop: 24 fixed, and eight segments of 1, 2, 4 ... 128 cells, ea
 TUNE. 279 delay cells, 8 multiplexers, 4,700 um2. It is the only part of ProtoWeave that is not generated from the
 Julia source: it is not a function of a clock.
 
-Half period = (12.9 + 0.394 TUNE) ns at the typical corner. These are the cell and wire delays of the routed layout,
+Half period = (10.4 + 0.38 TUNE) ns at the typical corner. These are the cell and wire delays of the routed layout,
 summed round the loop from the post-layout SDF (`tools/timing/ro_freq.jl`):
 
 | Corner | TUNE = 0 | TUNE = 255 | TUNE for 6.78 MHz | TUNE for 13.56 MHz |
 |---|---|---|---|---|
-| fast, 1.32 V, -40 C | 57.8 MHz | 6.49 MHz | 242 | 100 |
-| typical, 1.20 V, 25 C | 38.8 MHz | 4.41 MHz | 159 | 62 |
-| slow, 1.08 V, 125 C | 24.3 MHz | 2.77 MHz | 83 | 28 |
+| fast, 1.32 V, -40 C | 71.3 MHz | 6.89 MHz | 255 (6.89 MHz) | 116 |
+| typical, 1.20 V, 25 C | 48.0 MHz | 4.66 MHz | 166 | 69 |
+| slow, 1.08 V, 125 C | 30.1 MHz | 2.92 MHz | 95 | 33 |
 
-Every corner reaches 6.5 to 24.3 MHz, which holds the ISM bands at 6.78 and 13.56 MHz (6.78 MHz with little room at
-the fast corner). One step of TUNE is 1.1 % at 13.56 MHz. The resizer is told not to touch the ring
+These are the figures of the 4.8 layout. The first radio build had longer wires in the ring and ran 7 % slower at
+TUNE 62; the behavioural models (`src/pw_ro.v`, `jx/pw_sim.jl`) keep its constants, 12.9 + 0.394 TUNE. Every corner
+reaches 6.9 to 30 MHz. One step of TUNE is 1.1 % at 13.56 MHz. The resizer is told not to touch the ring
 (`RSZ_DONT_TOUCH_RX`), so one of its nets has a slow edge (0.43 ns against the 0.30 ns limit, typical corner); that
 adds to the delay and is in the numbers above.
 
@@ -113,12 +114,19 @@ direction goes through; wired-AND buses are untested.
 Not built. What the design assumes:
 
 - **Transmit**: pads P and N across a series-resonant loop (a few turns of 2 to 3 cm, with a capacitor for the carrier
-  frequency), or pad P alone into a wire. The pad then drives a few milliamperes at the carrier frequency.
+  frequency), or pad P alone into a wire. With the 30 mA pads and the loop
+  simulated below that is 22 mA peak and 52 mW from the 3.3 V supply; a 4 mA pad gives 6 mA peak.
 - **Receive**: the same or a second loop, resonant, coupled through a capacitor to an input that a divider holds
   just below the pad's threshold. The gap between bias and threshold is the sensitivity; it has to be more than the
   noise at the pin.
-- **Emission**: the carrier is a square wave with harmonics at every odd multiple. Keeping the fundamental in an
-  ISM band and the loop small is the user's responsibility; so is the local regulation.
+- **Do not place the loops too close.** Below about 3 cm (k above 0.017) the receiving loop swings beyond the pad's
+  supply rails: at k = 0.03 the benches show -1.1 to +4.4 V, with the pad's clamp diodes left out of the model. A chip's own
+  transmit loop beside its receive loop does the same, and MUTE does not protect the pad. Put a series resistor and a
+  clamp at the input.
+- **Emission**: the carrier is near 13.56 MHz but **cannot be kept inside the ISM allocation** (13.553 to 13.567 MHz):
+  one TUNE step is 1.1 %, ten times that width, and 1 K moves it by 0.14 %. The carrier is a square wave, so it has
+  harmonics at every odd multiple. Use it on a shielded bench or within the local limits for unlicensed low-power
+  emission; that is the user's responsibility.
 
 ## Verification
 
@@ -126,18 +134,100 @@ Not built. What the design assumes:
 |---|---|---|
 | Golden model, `jx/test_radio.jl` | registers; hold-off; tuning at three corners and two clock rates; carrier and complement on the pads; band, filter, carrier sense; two chips with rings 47 % apart and clocks 150 ppm apart, UART both ways at 115200 baud on a shared antenna with noise; a detuned and a weak transmitter; 9-bit parity UART on 6.78 MHz from a compiled spec | 63 of 63 |
 | Golden model, the other test files | unchanged behaviour with the radio off | all pass |
-| Generated RTL, `jx/trace_equiv.jl` | every output on every clock: the radio tests' traces (`PW_TESTS=jx/test_radio.jl`), and those of `test_protocols.jl` on the new core | 18 traces, 4.32 M clocks, and 55 traces, 8.83 M clocks: 0 mismatches |
+| Generated RTL, `jx/trace_equiv.jl` | every output on every clock: the radio tests' traces (`PW_TESTS=jx/test_radio.jl`), and those of `test_protocols.jl` on the new core | 18 traces, 4.32 M clocks, and 58 traces, 20.35 M clocks: 0 mismatches |
 | Top level, `test/test.py::test_radio` | `project.v` with the behavioural oscillator: tune, carrier measured on the pad in simulator time, UART through pad, wire, input, detector, virtual pin | passes (10 of 10 with the nine older tests) |
 | Gate level | not possible with the oscillator on: the cells' functional models have no delay, so the loop would not advance time. The test is skipped there; the other tests run with the loop in the netlist and off | 9 of 9 pass, 1 skipped |
+| Mixed signal, transistors, extracted layout | the link between two chips, next section | "BANSHEE" received |
+
+## The link in three stages
+
+The order is that of an analogue design: settle the protocol with behavioural models, replace the models by transistors,
+then add the layout. The message is `BANSHEE`, seven UART bytes at 115200 baud on a 13.6 MHz carrier. Chip A's ring is
+15 % fast and chip B's 25 % slow (each tuned), and chip B's clock is 150 ppm off and out of phase.
+
+| | stage 1: mixed signal | stage 2: before layout | stage 3: after layout |
+|---|---|---|---|
+| files | `analog/ams/` | `analog/link_cosim.jl` | `analog/post_layout.jl` |
+| chips | RTL of both (`project.v`, `pw_core.v`), programmed through their SPI pins | golden model, equal to the RTL by trace replay | golden model |
+| ring | behavioural | the model's constants | 289 cells as transistors with extracted RC, one burst; its period and duty for the message |
+| gates from ring to pad | RTL | golden model (no delay) | 16 cells as transistors with extracted RC, one burst; their edge delays for the message |
+| output pads, input pad | Verilog-A, fitted to the pad benches | PDK transistors (30 mA pads) | PDK transistors |
+| loops | Verilog-A, coupled inductors | coupled inductors | coupled inductors |
+| simulator | ngspice with Icarus Verilog inside (`d_cosim`) and OpenVAF | ngspice | ngspice |
+
+The loops are 1 uH with Q = 50, the transmitter's in series resonance with 100 ohm between pads P and N, 5 pF of board
+at each pad; the receiver's input is biased 20 mV below its threshold with 5 mV rms of noise on the bias. No simulator
+in the tool image takes full Verilog-AMS, so stage 1 joins Verilog and Verilog-A in one ngspice run.
+
+### Stages 1 and 2: does the message arrive?
+
+| coupling k | distance for 25 mm loops (formula) | signal at the input pad | stage 1: chip B's host reads | stage 2: chip B decodes |
+|---:|---:|---:|---|---|
+| 0.003 | about 6 cm | 283 mV | not run | `BANSHEE`, no framing error |
+| 0.001 | about 9 cm | 94 mV | `BANSHEE` | `BANSHEE`, no framing error |
+| 0.0001 | about 20 cm | 9 mV | nothing | nothing |
+
+The last row is meant to fail: the signal is smaller than the bias offset. In stage 1 the answer is what chip B's host
+reads from the RX FIFO over SPI.
+
+![One byte: UART line of chip A, its pad, the input pad of chip B, its output, the detector](radio/link_byte.svg)
+
+*Stage 2, the byte `S`. The detector follows the line 1.5 to 3 us late: the loop needs 1.2 us to ring up and rings down
+through the threshold for about 2 us, and the detector wants two equal windows. A bit is 8.7 us.*
+
+![The first microseconds of the start bit](radio/link_start.svg)
+
+*Stage 2, the start of the carrier. The pad's swing is not a clean square: the loop's current pulls it (22 mA peak).*
+
+### Pads (`analog/pad_spice.jl`)
+
+- The input pad has no hysteresis (below 0.2 mV) and follows a 0.5 mV sine at 40 MHz when biased exactly at its
+  threshold. So the bias decides the sensitivity, not the pad (noise aside): an input biased 10 mV below its threshold needs 10 mV.
+- The threshold is 1.653 V at 3.3 V, 1.491 V at 3.0 V and 1.818 V at 3.6 V (within 1 % of half the I/O supply), and moves by 74 mV
+  from -40 to 125 C and by +/- 55 mV with skewed transistors. A fixed divider therefore has to leave about 100 mV, or be
+  trimmed: with 100 mV the k = 0.001 signal is lost in the benches. The 9 cm row needs a trimmed bias.
+- The receiving loop is much narrower than the detector's band. A transmitter 1 % high loses 16 % of the signal, 2 % loses
+  half and 5 % loses 78 %. Drift does the same: at k = 0.001 the 94 mV fall below the 20 mV bias offset at about 4.6 %, which is
+  33 K or 33 mV of core supply. So the host should measure the ring (SRC_RO) and retune when it has moved by about 1 %,
+  not when the detector's band is left.
+
+### Stage 3: after layout
+
+The netlist of the routed chip gives the ring and the 16 gates between it and the two pads; the SPEF gives 1.6 pF and 648
+resistors on their nets. They are simulated for one 1 us burst of the key, with a time step of at most 0.1 ns. That gives the
+period, the duty cycle and the delay of every edge; `link_cosim.jl` then sends the whole message with those edges through
+the pads and loops, since simulating the ring for the 0.7 ms of the message is out of reach.
+
+| transistors | TUNE | carrier | from the layout's SDF | high time, P / N | ring to output, rise / fall of P, rise / fall of N | signal at the input pad, k = 0.001 | chip B decodes |
+|---|---:|---:|---:|---:|---:|---:|---|
+| typical, before layout | 76 | 13.49 MHz | | 51.3 / 48.4 % | 0.59 / 0.51, 0.64 / 0.52 ns | not run | |
+| typical, 1.20 V, 25 C | 69 | 13.43 MHz | 13.61 MHz | 50.5 / 47.9 % | 1.66 / 1.15, 2.02 / 1.36 ns | 77 mV | `BANSHEE` |
+| slow, 1.08 V, 125 C | 33 | 13.38 MHz | 13.58 MHz | 50.2 / 47.3 % | 2.68 / 1.85, 3.25 / 2.21 ns | 50 mV | `BANSHEE` |
+| fast, 1.32 V, -40 C | 113 | 13.68 MHz | 13.75 MHz | 50.4 / 48.5 % | 1.07 / 0.75, 1.30 / 0.88 ns | 106 mV | `BANSHEE` |
+
+![After layout: key, ring, and the two pad signals](radio/post_layout_start.svg)
+
+The wires slow the loop by as much as seven steps of TUNE. The gates to the pads add 1 to 3 ns and a few tenths of a
+nanosecond between P and N, against a period of 74 ns. The carrier starts and stops within 3 ns of the key; the pulse at
+either end can be short (4.5 ns in one case), which the loop does not notice. Each corner uses its own pads, supplies,
+and a bias set 20 mV below that corner's threshold. The signals differ mostly by how near the tuned carrier is to the
+loops' 13.56 MHz (1.3 % low at the slow corner) and by the strength of the pads.
+
+Not in any stage: jitter of the ring, supply noise from the chip's own logic, the package, the Tiny Tapeout multiplexer
+between the tile and the pads, which pad cell the shuttle uses, interference, and a real antenna. ngspice's Verilog
+bridge reports that it was called back in time 222 times in stage 1, by at most 0.4 ns: an edge at chip B's input can
+be that much off, against 20 ns between samples.
 
 ## Results of hardening
 
-LibreLane 3.1.0rc1, the Tiny Tapeout flow, run locally. The only setting varied is the hold margin of the
+LibreLane 3.1.0rc1, the Tiny Tapeout flow, run locally. The first row is the design in this repository; the others are
+the history on the core that still had the FIX engine, and explain why that engine and the radio did not fit together. The only setting varied is the hold margin of the
 timing repair after global routing (`GRT_RESIZER_HOLD_SLACK_MARGIN`). Worst slack after routing, with the number of
 violating endpoints:
 
 | Build | Margin | Hold, fast corner | Setup, slow corner | Routing DRC | LVS, antenna |
 |---|---|---|---|---|---|
+| **4.8 as it is now: radio, no FIX engine, 20 ns** | 0.15 ns | **+0.089 ns** | **+0.69 ns** | 0 | pass: flow complete, precheck passes |
 | 4.7 (`421f10f`) | 0.05 ns | -0.041 ns (3) | +2.13 ns | 0 | pass |
 | 4.7 | 0.15 ns | +0.133 ns | +2.00 ns | 0 | pass |
 | 4.8, radio | 0.05 ns | -0.182 ns (20) | -0.95 ns (40) | 0 | pass |
@@ -162,85 +252,75 @@ and the hold repair needs three to five times as many buffers after global routi
 the radio: it is in the learned protocol engine, with nine hold-delay cells on it that the repair placed when its
 estimate still had room. The ring itself came through as drawn (289 cells, LVS clean, not buffered or resized).
 
-So the radio cannot be added to the 8x4 tile at no cost. The cost taken here is the clock: at 22 ns (45.45 MHz,
-`src/config.json`, `info.yaml`) the timing-driven placement has room again, the hold repair after global routing needs
-807 buffers instead of 2,019, and the flow completes with every check met. Hold does not depend on the period, and its
-slack differs from run to run by more than the margin moves it (+0.074 ns and +0.052 ns at 22 ns with margins of 0.10
-and 0.15 ns, +0.005 ns at 23.5 ns with 0.10 ns): each of these runs is one placement, and a hold slack of 0.05 ns is
-what the flow gives here, not a figure to tune further with that margin. Everything in the chip
-scales with the clock (the state machines' dividers, the lane, the detector's window counts): a host passes 45.45 MHz
-where it passed 50 MHz. The alternatives, not tried: free about 3 % of the cells elsewhere, or a smaller radio
-(narrower counters, write-only settings, a key from the virtual pins only: perhaps a third less logic).
+At 22 ns the timing-driven placement had room again and the flow completed. Removing the FIX engine (18 % of the cell
+area) gave the same room at 20 ns: the radio costs 1.7 ns of the slow-corner setup slack (+2.37 ns without it, +0.69 ns
+with it) and the clock stays at 50 MHz.
 
-## Transistor-level simulation and self-heating
+## The ring as transistors, and self-heating
 
 The ring is the one analogue thing on the chip, so it is simulated as transistors: ngspice with the IHP SG13CMOS5L
 models, the PDK's transistor netlists of the cells, the loop as instantiated (the gate, 24 + 255 delay cells, 8
 multiplexers, the output buffer) and on every loop net the wire capacitance of the routed layout, from its SPEF
 (`analog/ro_spice.jl`, `analog/run_spice.sh`). Not in it: wire resistance, supply noise, mismatch.
 
-**Frequency.** Points finished so far (the typical corner and the sweeps of the whole ring were still running when
-this was written):
+**Frequency** at the end points and at the setting for 13.56 MHz, on the layout of the first radio build (2.8 pF of wire in
+the ring; the present one has 1.2 pF):
 
-| transistors | supply | temp | TUNE | ngspice | from the layout's SDF (table above) | supply current | energy per period |
+| transistors | supply | temp | TUNE | ngspice | from that layout's SDF | supply current | energy per period |
 |---|---:|---:|---:|---:|---:|---:|---:|
 | fast | 1.32 V | -40 C | 0 | 56.84 MHz | 57.8 MHz | 894 uA | 20.8 pJ |
-| fast | 1.32 V | -40 C | 15 | 40.01 MHz | | 630 uA | 20.8 pJ |
-| fast | 1.32 V | -40 C | 28 | 31.96 MHz | | 506 uA | 20.9 pJ |
-| fast | 1.32 V | -40 C | 62 | 20.19 MHz | | 319 uA | 20.9 pJ |
-| fast | 1.32 V | -40 C | 100 | 14.00 MHz | | 227 uA | 21.4 pJ |
-| fast | 1.32 V | -40 C | 159 | 10.24 MHz | | 155 uA | 20.0 pJ |
-| fast | 1.32 V | -40 C | 242 | 6.99 MHz | | 108 uA | 20.4 pJ |
+| fast | 1.32 V | -40 C | 100 | 14.00 MHz | 13.56 MHz | 227 uA | 21.4 pJ |
+| fast | 1.32 V | -40 C | 255 | 6.69 MHz | 6.49 MHz | 102 uA | 20.2 pJ |
+| typical | 1.20 V | 25 C | 0 | 38.01 MHz | 38.8 MHz | 513 uA | 16.2 pJ |
+| typical | 1.20 V | 25 C | 62 | 13.63 MHz | 13.56 MHz | 187 uA | 16.5 pJ |
+| typical | 1.20 V | 25 C | 159 | 6.94 MHz | 6.78 MHz | 87 uA | 15.0 pJ |
 | slow | 1.08 V | 125 C | 0 | 23.70 MHz | 24.3 MHz | 283 uA | 12.9 pJ |
-| slow | 1.08 V | 125 C | 15 | 16.82 MHz | | 202 uA | 13.0 pJ |
-| slow | 1.08 V | 125 C | 28 | 13.50 MHz | | 163 uA | 13.0 pJ |
+| slow | 1.08 V | 125 C | 28 | 13.50 MHz | 13.56 MHz | 163 uA | 13.0 pJ |
+| slow | 1.08 V | 125 C | 100 | 5.92 MHz | | 70 uA | 12.7 pJ |
 
-The transistor simulation is 2 % below the cell-delay figures at both ends, so the tuning table above stands.
+The SDF column is that layout's SDF. The two methods agree within 3 %, which is what the comparison is for; the
+tuning table above is of the present layout.
 
 **The energy per period does not depend on TUNE.** Every delay cell toggles in every period, whether its segment is
 in the loop or bypassed: each segment's chain is driven from the segment's input in both cases. The ring's power is
 therefore its frequency times 21 pJ (fast corner; about 16 pJ at 1.20 V): 1.2 mW at 57 MHz, 0.2 mW at 13.56 MHz.
 Gating the bypassed chains would save most of it at low TUNE; it is not done.
 
-**What moves the carrier.** A 5-stage ring of the same delay cell with the layout's average wire load
-(`analog/ro_tempco.jl`, seconds of ngspice) gives the coefficients, typical transistors:
+**What moves the carrier** (the whole ring at TUNE 62, typical transistors; a 5-stage ring of the same cell,
+`analog/ro_tempco.jl`, gives the same within 5 %):
 
 | quantity | effect on the carrier | in TUNE steps (1.1 % each at 13.56 MHz) |
 |---|---:|---:|
-| temperature | -0.147 % per K | -40 to 125 C: 24 %, 22 steps |
+| temperature | -0.141 % per K | -40 to 125 C: 23 %, 21 steps |
 | core supply | +1.39 % per 10 mV | 1.14 to 1.26 V: 17 %, 15 steps |
-| transistors, fast / slow corner against typical | x 1.48 / x 0.63 | the reason for tuning each chip |
+| transistors, supply and temperature, fast / slow corner against typical | x 1.48 / x 0.63 | the reason for tuning each chip |
 
 **Self-heating** (`analog/self_heating.jl`). The transistor models of the PDK (PSP for the 1.2 V devices) have no
 thermal node, so ngspice knows temperature only as one global number; what follows is a lumped estimate from the
 simulated power and the temperature coefficient, not an electro-thermal simulation.
 
-- *No hot spot.* In the routed layout the ring is not a block: the placer spread its 289 cells along the edges of
-  the die (x from 4 to 1717 um, y from 4 to 703 um; 2.84 pF of wire in the loop, the largest net 404 fF). One cell
-  dissipates 0.75 uW at 13.56 MHz; with the spreading resistance of a 16 um2 source on silicon (730 K/W) that is
-  0.5 mK above the die. The ring sees the temperature of the die, not its own.
-- *The die.* Core 14.7 mW (the flow's figure, typical corner, 22 ns clock) plus the ring's 0.2 mW, through a
-  junction-to-ambient resistance of 35 K/W (a QFN with exposed pad on a board: 25 to 45), is 0.5 K above ambient:
-  the carrier sits 0.08 % below the value of a cold die. That is 1/14 of one TUNE step, and tuning is done on the
-  warm chip anyway.
-- *Keying.* Turning the carrier on adds the ring's 0.2 mW: 0.01 K, 11 ppm. The carrier does not chirp with the
-  data. The die follows power in about 1 ms (300 um of silicon), package and board in seconds to minutes, so the
-  0.5 K appears as a slow drift after power-up and nothing else.
-- *The pad drivers* are not in these numbers: their dissipation while a loop is driven comes from the pad benches
-  (in preparation, not in this commit; `p_pad=` in the script). Each 10 mW there is 0.35 K, 0.05 %.
-- *What matters more.* 10 mV on the core supply moves the carrier as much as 9.5 K. The regulator's tolerance and
-  the drop in the supply decide where the carrier is; self-heating does not. The receiver's band (+/- 25 %) and a
-  retune when the count read back has left it cover both.
+- *No hot spot.* The ring is not a block in the layout: the placer spread its 289 cells over the right half of the die (x
+  from 508 to 1717 um, y from 4 to 703 um). One cell dissipates 0.78 uW at 13.6 MHz; with the spreading resistance of a
+  16 um2 source on silicon (730 K/W) that is 0.6 mK above the die. The ring sees the die's temperature, not its own.
+- *Listening.* The core's 14.7 mW (the flow's figure, typical corner) through a junction-to-ambient resistance of 35 K/W (a
+  QFN with exposed pad on a board: 25 to 45) is 0.5 K above ambient: the carrier sits 0.07 % low.
+- *Transmitting.* The ring adds 0.2 mW, the two pad drivers much more: with the loop of the benches they draw 15.9 mA
+  from 3.3 V, of which 28 mW go into the 100 ohm resistor on the board and about 24 mW stay on the die. That is another
+  0.9 K with the carrier on without a pause and half of it when keyed with data: the carrier moves by 0.12 %, a ninth of
+  a TUNE step, over the time the die takes (about 1 ms) and then the package and board (seconds to minutes). Within one
+  bit (8.7 us) nothing moves, so the carrier does not chirp with the data.
+- *What matters more.* 10 mV on the core supply moves the carrier as much as 10 K. The regulator's tolerance and the drop
+  in the supply decide where the carrier is; self-heating does not. A retune at about 1 % of change
+  covers both.
 
 Consequences for the next build: place the ring as one block (shorter loop wires, a defined neighbourhood), and
 give it a quiet supply before worrying about temperature.
 
 ## Limits
 
-- No silicon. The ring has been simulated at transistor level (section above); the pads, the loop and the path
-  between two chips have not been yet, so the link itself is shown in logic simulation only.
-- The ring's frequency moves with temperature and supply. Retune when the count read back in SRC_RO mode has left
-  the receiver's band; a receiver band of +/- 25 % leaves room.
+- No silicon, no antenna, no board. The link is simulated, with ideal loops and a coupling factor instead of a field.
+- The reach depends on a bias held close to the input's threshold, which moves with supply, temperature and process.
+- The ring's frequency moves with temperature and supply: measure it in SRC_RO mode and retune at about 1 % of change.
 - On/off keying only. Frequency-shift keying would need the ring's length changed while it runs, which the ring
   does not allow.
 - One carrier, one detector per chip: half duplex.

@@ -12,7 +12,7 @@ pure Julia function, `pw_step(s::Top, i::TopIn) -> (Top, TopOut)` in `jx/pw_core
 ## Commands
 
 `<JuliaXLS>` is a checkout of the JuliaXLS package (the author's Julia high-level-synthesis framework,
-https://juliaxls.ai; not in this repo, and its source is not public at the time of writing). Only the RTL build,
+https://juliaxls.ai; not in this repo, and it is not public). Only the RTL build,
 trace replay, `formal/props` and the `sky130/` and `tools/lsyn_area.jl` flows need it. The golden-model tests and the protocol compiler need only an
 environment with `JSON.jl`, plus `python3` on `PATH` (the Julia side shells out to `tools/pwasm.py`).
 
@@ -109,7 +109,7 @@ asynchronously and released on a clock edge).
 - `jx/learn/lpe.jl`: the learned protocol engine. `jx/learn/` also has its stand-alone study and host search.
 - `jx/pw_bist.jl`: March C- memory BIST with a bad-block map, a go/no-go MISR signature, QMAP quarter remap and
   FENCE (holds an SM stopped).
-- `jx/pw_radio.jl` (branch `radio/ro-link`, silicon 4.8, `docs/RADIO.md`): on/off-keyed carrier from a ring oscillator
+- `jx/pw_radio.jl` (silicon 4.8, `docs/RADIO.md`; analogue simulations in `analog/`): on/off-keyed carrier from a ring oscillator
   and a carrier detector. The oscillator itself is `src/pw_ro.v`, hand-instantiated cells in a loop (the one part not
   generated from Julia); the core gets its output as the inputs `ro` / `roe` and passes `ro` to the pads
   combinationally. `PWSim` models it in continuous time (`sim.t`, `ro_speed`), and `pair!` steps two chips with
@@ -141,7 +141,7 @@ independently from the protocol specifications and are pushed onto `sim.peers` t
 and a row in `docs/PROTOCOLS.md`. Changes to `jx/pw_core.jl` mean regenerating the RTL, replaying all traces, and
 re-running the TT CI for timing.
 
-**Version.** The core is 4.7 (`PW_VERSION = 0x00040700`). Against 4.6 it adds the XCHG instruction (an OUT that also
+**Version.** The core is 4.8 (`PW_VERSION = 0x00040800`): 4.7 plus the radio mode. Against 4.6, 4.7 adds the XCHG instruction (an OUT that also
 shifts the pins in, in the same step) and the RX FIFO level in the RX read word, has the reset synchroniser in
 `src/project.v`, sets the lane receiver's done / CRC-good flags one clock after the frame end, and has no FIX
 engine. Programs and compiler images written for 4.6 run unchanged on 4.7.

@@ -1,7 +1,7 @@
 # Time code and heartbeat in software
 
 Four protocol-compiler families for time distribution and link supervision. They are software only: state-machine
-programs on the frozen silicon. No register, pin or gate of the chip changed for them.
+programs on the unchanged 4.7 silicon. No register, pin or gate of the chip changed for them.
 
 | family | SMs | instructions | what the chip does |
 |---|---|---|---|

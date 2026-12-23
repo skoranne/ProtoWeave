@@ -1,0 +1,29 @@
+name: thirdparty
+# UART, SPI and I2C on the RTL against protocol models from PyPI (cocotbext), and src/pw_core.v rebuilt from the XLS IR
+# with the public XLS release (docs/VERIFICATION.md section 4, jx/xls/README.md).
+on: [push, workflow_dispatch]
+jobs:
+  models:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y iverilog
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.11'
+      - run: pip install -r test/thirdparty/requirements.txt pytest
+      - run: |
+          cd test/thirdparty
+          make -B
+          python -m cocotb_tools.check_results results.xml
+  rtl:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Rebuild src/pw_core.v from the XLS IR and compare
+        run: |
+          V=xls-v0.0.0-11114-g37df26fa6-linux-x64
+          curl -sSfL https://github.com/google/xls/releases/download/v0.0.0-11114-g37df26fa6/$V.tar.gz | tar -xz
+          jx/xls/regen.sh $PWD/$V

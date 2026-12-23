@@ -1,0 +1,18 @@
+// Output pad: a slewing driver with the on-resistance of the pull-up and pull-down. Values: analog/pad_spice.jl.
+`include "constants.vams"
+`include "disciplines.vams"
+module pw_pad_out(d, pad, vio, gnd);
+  inout d, pad, vio, gnd;  electrical d, pad, vio, gnd, g;
+  parameter real rup = 38.6;          // ohm, 30 mA pad, typical
+  parameter real rdn = 31.8;
+  parameter real tau = 0.9e-9;        // s: 2.1 ns rise time into 15 pF
+  parameter real vdd = 1.2;
+  parameter real imax = 45e-3;        // A, saturation
+  real x, i;
+  analog begin
+    I(g) <+ V(g) + ddt(tau * V(g)) - 0.5 * (1 + tanh((V(d, gnd) - 0.5 * vdd) / 0.05));
+    x = V(g);
+    i = x * V(vio, pad) / rup - (1 - x) * V(pad, gnd) / rdn;
+    I(gnd, pad) <+ imax * tanh(i / imax);
+  end
+endmodule

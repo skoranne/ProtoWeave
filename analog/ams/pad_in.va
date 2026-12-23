@@ -1,0 +1,16 @@
+// Input pad: a comparator without hysteresis (the transistor bench finds none), threshold proportional to the I/O
+// supply, 0.2 mV wide, one pole for the 0.28 ns delay. Values: analog/pad_spice.jl.
+`include "constants.vams"
+`include "disciplines.vams"
+module pw_pad_in(pad, q, vio, gnd);
+  inout pad, q, vio, gnd;  electrical pad, q, vio, gnd;
+  parameter real vth_rel = 0.50088;   // 1.6529 V at 3.3 V
+  parameter real width = 0.1e-3;
+  parameter real tau = 0.4e-9;
+  parameter real vdd = 1.2;
+  parameter real cpad = 0.15e-12;
+  analog begin
+    I(pad, gnd) <+ ddt(cpad * V(pad, gnd));
+    I(q, gnd) <+ (V(q, gnd) + ddt(tau * V(q, gnd)) - 0.5 * vdd * (1 + tanh((V(pad, gnd) - vth_rel * V(vio, gnd)) / width))) * 1e-2;
+  end
+endmodule

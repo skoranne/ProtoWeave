@@ -13,8 +13,10 @@ Tiny Tapeout · IHP SG13CMOS5L · 8x4 tiles · entry for the Jane Street Protoco
 pins. They share one execute datapath in turn (a *barrel*: each machine steps once every four clocks), one 4 KB SRAM
 and one host SPI port. A full-rate serial *lane* beside them handles line rates the state machines cannot reach.
 
+![Block diagram: host SPI port, four state machines sharing one datapath, SRAM, serial lane, pins](docs/datasheet/block_diagram.svg)
+
 **Why it is flexible.** A protocol is a program loaded over SPI at run time, or a row of a table that the protocol
-compiler turns into programs. Thirteen protocol families were written for the frozen 4.6 silicon without touching it,
+compiler turns into programs. Twelve protocols were written for the frozen 4.6 silicon without touching it,
 and this page says what that work then asked the silicon for, and what the architecture cannot do.
 
 **How it was built.** The whole core is one pure Julia function, `pw_step(state, inputs) -> (state, outputs)`
@@ -39,10 +41,11 @@ direction ([AI use](#ai-use)).
 
 ## Flexibility: protocols it was not designed for
 
-The 4.6 core was frozen at commit `106c914` (`git log -- src/pw_core.v`). Everything in this table was added after
-it, as compiler generators, host code and tests; `src/pw_core.v` did not change.
+The 4.6 core was frozen at commit `106c914`. The first four rows, twelve protocols, were added after it as compiler
+generators, host code and tests: `git ls-tree <commit> src/pw_core.v` gives the same blob `1fee39b` from `106c914` to
+`75d7caf`, the last of them. The rows marked † came later, on 4.7, and did not change the Verilog of 4.7 either.
 
-| families | code | checks |
+| protocols | code | checks |
 |---|---|---|
 | LIN 2.x, DMX512, MIDI 1.0, 1-Wire | `jx/pwc/protocols_serial2.jl` | 787 |
 | SPI target, I2C target | `jx/pwc/protocols_targets.jl` | 290 |
@@ -53,11 +56,11 @@ it, as compiler generators, host code and tests; `src/pw_core.v` did not change.
 | IRIG-B time code (generator, receiver), heartbeat and watchdog † | `jx/pwc/protocols_time.jl` | 565 |
 
 † Added in commit `a7c3b6b` ([FIX.md](docs/FIX.md), [TIMECODE.md](docs/TIMECODE.md)). The tests run on this core,
-which has no FIX engine. Model level only: not replayed on the generated Verilog, not
+which has no FIX engine. They are replayed on the generated Verilog but not
 run against a real FIX counterparty or IRIG-B source, and the long intervals (1 s, 15 s) are tested time-scaled.
 
 The project is weeks old, so "after the freeze" is a commit boundary, not a long time: the evidence is that the
-programs are in the repository and that the generated Verilog did not change between those commits.
+programs are in the repository and that the generated Verilog did not change between those commits (the hash above).
 
 **What that work asked the silicon for.** Writing those protocols showed two places where software was not enough
 for the speed wanted, and version 4.7 changes the core for them:
@@ -76,7 +79,7 @@ program and compiler image written for 4.6 runs unchanged on 4.7: the full test 
 | A state machine steps once every 4 clocks | edges land on an 80 ns grid at 50 MHz; nothing above clock/8 on a state machine; UART receive stops at clock/64 (781 kbaud) |
 | 4 state machines, one protocol each | at most four protocols at once, plus one on the lane |
 | 256 instructions per machine | the USB low-speed device uses 251 |
-| 16-bit datapath, 4-word FIFOs, host SPI at clock/16 or slower | about 46 kB/s through a FIFO; wider fields need the host |
+| 16-bit datapath, 4-word FIFOs, host SPI at clock/16 or slower | about 46 kB/s through a FIFO; wider fields need the host. **USB low speed cannot be received at clock/16**: the host must drain the FIFO at clock/8, which works in the model and at gate level and is outside the specified rate |
 | State machines cannot read the SRAM as data | tables and buffers belong to the lane, the learned engine and the coprocessor |
 | 5 inputs, 7 outputs, 8 bidirectional pins, all digital | no analogue: USB needs its pull-up, 10BASE-T needs magnetics and a comparator, both on a Pmod |
 | The lane is one channel with fixed framing options | NRZ, NRZI or Manchester, one sync word, one CRC; no QSPI, SD, RMII or I2S |
@@ -103,8 +106,8 @@ specification. Roles, rates, the chip / host split and the test behind each row:
 |---|---|---|
 | UART | TX 1200 baud to 1.5625 Mbaud, RX to 460800 baud; 1 to 16 data bits, parity, 1 or 2 stop bits | framing, parity, centre sampling |
 | SPI | controller (to clock/8 on 4.7) and target (to clock/24), modes 0-3, 2 to 16 bits | clock, chip select, full duplex |
-| I2C | controller and target at 100 kHz, 400 kHz and 1 MHz, clock stretching, repeated START | the byte protocol |
-| USB 1.1 low speed | a device at bit and link level: SYNC, NRZI, bit stuffing, CRC16, handshakes inside the turnaround | not: address check, enumeration |
+| I2C | controller at 100 kHz, 400 kHz and 1 MHz, target at 100 and 400 kHz, clock stretching, repeated START | the byte protocol |
+| USB 1.1 low speed | a device at bit and link level: SYNC, NRZI, bit stuffing, CRC16, handshakes inside the turnaround. Receiving needs the host SPI at clock/8 (limits, above) | not: address check, enumeration |
 | USB 1.1 full speed | framing at 12 Mb/s on the lane, in loopback | NRZI, stuffing, CRC16, SYNC, EOP |
 | 10BASE-T | link pulses, auto-negotiation, frames with FCS (ARP, ping) at a 40 MHz clock | Manchester, clock recovery, preamble / SFD, CRC-32; external magnetics and comparator needed |
 | CAN 2.0 | 125 and 500 kb/s, arbitration, ACK check; receiver is listen-only | bit timing, arbitration; stuffing and CRC-15 on the host |
@@ -151,31 +154,34 @@ MsgSeqNum and chosen tags, `fix_tx` appends the trailer, and the session (Logon,
 ResendRequest, Logout) runs on the host. Two state-machine programs replaced 15 % of the chip's flip-flops; what is
 lost is the rate (the engine took a byte per clock, a state machine takes a byte per handshake).
 
-**In progress, on branch `radio/ro-link`: an air-gapped link.** Two chips exchange data with no wire between them:
-one keys the carrier of an on-chip ring oscillator onto a pad, the other detects it on an input pin, and any protocol
-a state machine can bit-bang rides on it. The idea is the author's. State of the evidence:
+**The air-gapped link (new in 4.8).** Two chips exchange data with no wire between them: one keys the carrier of an
+on-chip ring oscillator onto a pad, the other detects it on an input pin, and any protocol with one line per
+direction rides on it. The idea is the author's. It has been simulated in three stages, each replacing models by
+something closer to silicon ([RADIO.md](docs/RADIO.md)):
 
-- *Logic*: model tests (two chips with rings 47 % apart and clocks 150 ppm apart, UART both ways), trace replay,
-  cocotb at the top level; the branch hardens and passes the precheck at a 22 ns clock with the FIX engine still in.
-- *The ring as transistors* (ngspice, IHP models, wire capacitance of the routed layout): 56.8 MHz at the fast and
-  23.7 MHz at the slow corner at the shortest setting, 2 % below the cell-delay figures, so every corner reaches
-  13.56 MHz. The carrier moves -0.147 % per K and +1.39 % per 10 mV of core supply.
-- *Self-heating*: the ring takes 0.2 mW at 13.56 MHz and its cells are spread over the die, so it has no hot spot
-  (0.5 mK per cell). The whole chip warms itself by about 0.5 K, which puts the carrier 0.08 % low, a fourteenth of
-  one tuning step; keying the carrier changes the die by 0.01 K (11 ppm), so the carrier does not chirp with the
-  data. The supply matters far more than the heat: 10 mV equals 9.5 K. This is a lumped estimate from simulated
-  power and temperature coefficient; the PDK's transistor models have no thermal node.
-- *Not shown yet*: the pads, the loop antenna and the path between two chips (benches being run), and anything on
-  silicon. See `docs/RADIO.md` on that branch.
+| stage | what is real in it | result |
+|---|---|---|
+| 1. mixed signal | the RTL of two whole chips, programmed over SPI; Verilog-A pads, coupled coils and noise | chip B's host reads "BANSHEE" |
+| 2. before layout | the PDK's transistors for the pads, driven by chip A's own pad edges | "BANSHEE" at 0.28 V and at 94 mV of signal; nothing at 9 mV, as expected |
+| 3. after layout | the ring and every gate to the pads as transistors with the routed wires; the message sent with the edges they give | "BANSHEE" at the typical, slow and fast corners (77, 50 and 106 mV) |
+
+![One byte over the air, from the UART line of chip A to the detector of chip B](docs/radio/link_byte.svg)
+
+94 mV corresponds to about 9 cm between two 25 mm loops by a textbook formula, with an input biased 20 mV below its
+threshold on the board. The carrier moves -0.14 % per K and +1.39 % per 10 mV of core supply, so each chip tunes its
+ring against its clock. Self-heating is small: driving a loop dissipates about 24 mW in the pad drivers, which warms
+the die by 0.9 K and moves the carrier by 0.12 %, a ninth of one tuning step (an estimate: the PDK's models have no
+thermal node). No antenna, package or board has been built.
 
 ## How it was built
 
 1. **One Julia function.** `pw_step` is ordinary Julia over immutable structs of fixed-width integers. Run in Julia
    it is the cycle-accurate model; nothing else describes the core.
 2. **JuliaXLS** turns that function into an XLS IR proc, and XLS (`opt_main`, `codegen_main`) into Verilog. JuliaXLS
-   is the author's high-level-synthesis framework; **its source is not public at the time of writing**, so a reader
-   can run every test and the compiler but cannot regenerate `src/pw_core.v`. What is in the repository instead: the
-   generated Verilog, the XLS IR it was generated from ([`jx/xls/`](jx/xls/README.md)), and the trace replay's results.
+   is the author's own high-level-synthesis framework and **is not public**. The XLS IR it wrote is in the repository
+   ([`jx/xls/`](jx/xls/README.md)), and [`jx/xls/regen.sh`](jx/xls/regen.sh) turns it into `src/pw_core.v`, byte for
+   byte, with Google's public XLS release alone (the `thirdparty` workflow does it on every push). So a reader can run every test
+   and the compiler and rebuild the Verilog; only the first step, from Julia to IR, needs JuliaXLS.
 3. **Hand-written**: [`src/project.v`](src/project.v) (pins, the SRAM macro, a reset synchroniser, one falling-edge
    sample register), the SDC and the LibreLane configuration.
 4. **Pipelining is in the source.** XLS emits one stage for a function that reads and writes its state in the same
@@ -193,15 +199,18 @@ a state machine can bit-bang rides on it. The idea is the author's. State of the
 | **Proved** | temporal properties of six control blocks (FIFO, state-machine execution, host SPI, pending host accesses, SRAM port, memory BIST) on models tied to the Julia code | 248 hold and 26 are refuted, all as the run expects (the 26 must fail: an assumption dropped, or a wrong property kept as a finding); Lean checked 141 of the verdicts |
 | | Lean 4 proofs about three programs on a mirrored instruction-set semantics | no `sorry`, no axioms |
 | | SymbiYosys invariants of the RTL | proved on RTL from before the 4.6 freeze; not repeated since |
-| **Simulated** | Julia model against peer models, through the host SPI pins | 2,850 checks in ten suites, all pass (`model` CI job) |
-| | generated RTL against the Julia model, every output on every clock | 449 traces of seven of the suites, 74.4 M clocks, 0 mismatches |
-| | top level with the SRAM model, cocotb | 9 of 9 at RTL and on the place-and-route netlist |
-| | the netlist extracted from the final GDS, cocotb | 9 / 9 pass |
-| **Layout** | supplies, shorts and SRAM ports on the GDS, the inside of the macro included; net cross-check of the DEF | SRAM supplies on `VPWR` / `VGND`, 0 shorts, 190 of 190 SRAM ports and 91,710 of 91,710 cells connected; 0 opens in 30,819 nets ([`tools/layout`](tools/layout/README.md)) |
+| **Simulated** | Julia model against peer models, through the host SPI pins | 2,914 checks in eleven suites, all pass (`model` CI job) |
+| | generated RTL against the Julia model, every output on every clock | 495 traces of all eleven suites, 103.9 M clocks, 0 mismatches |
+| | top level with the SRAM model, cocotb | 10 of 10 at RTL, 9 of 9 on the place-and-route netlist (the ring cannot run there) |
+| | the netlist extracted from the final GDS, cocotb | 9 of 9 |
+| | the radio link between two chips: RTL with Verilog-A pads and coils, then transistor-level pads, then the extracted layout's timing | "BANSHEE" received at 94 mV of signal, with the input's bias trimmed to 20 mV ([RADIO.md](docs/RADIO.md)) |
+| **Layout** | supplies, shorts and SRAM ports on the GDS, the inside of the macro included; net cross-check of the DEF | SRAM supplies on `VPWR` / `VGND`, 0 shorts, 190 of 190 SRAM ports and 91,660 of 91,660 cells connected; 0 opens in 32,876 nets ([`tools/layout`](tools/layout/README.md)) |
+| | UART, SPI (modes 0-3) and I2C in both roles against protocol models by others (cocotbext, from PyPI) | 12 of 12 |
 | **Not checked** | RTL against gates by proof | not closed: 1,033 of 3,631 signals unproven on an earlier netlist ([FORMAL.md](docs/FORMAL.md)) |
 | | IR drop | no figure: the flow's power-grid analysis fails on the SRAM stripes |
 | | the coprocessor, learned engine and BIST at the top level or at gate level | model and RTL replay only |
-| | deliberately wrong designs (mutants) | none run: the suites' ability to fail is shown only by the negative protocol tests |
+| | deliberately wrong designs (mutants) | a first run of 34: 14 caught, 20 survive ([list](docs/VERIFICATION.md#7-not-verified)) |
+| **Known defects** | four, found after the build; the main one: reading an empty RX FIFO can lose a word, so the host reads the level first | [VERIFICATION.md, section 6](docs/VERIFICATION.md#6-known-defects-of-version-48) |
 | | anything on hardware | no silicon |
 
 What the trace replay does and does not show: the model is the design source, so "0 mismatches" proves the compiler
@@ -211,26 +220,27 @@ frame codec, and USB full speed is a loopback. [VERIFICATION.md](docs/VERIFICATI
 
 ## Physical result
 
-Tiny Tapeout flow (LibreLane 3.1.0rc1, IHP SG13CMOS5L), 20 ns clock (50 MHz), version 4.7:
+Tiny Tapeout flow (LibreLane 3.1.0rc1, IHP SG13CMOS5L), 20 ns clock (50 MHz), version 4.8:
 
 | | |
 |---|---|
 | die, SRAM | 1724.16 x 710.64 µm (8x4 tiles); one 1024 x 32 macro |
-| cells | 31,086 standard cells (4,087 flip-flops, 94 clock gates), 47.9 % utilisation, 1.96 m of wire |
-| setup, slow corner (1.08 V, 125 C) | +2.37 ns |
-| hold, fast corner (1.32 V, -40 C) | +0.10 ns, after 2,538 hold buffers: the smallest margin of the design |
+| cells | 33,215 standard cells (4,233 flip-flops, 100 clock gates), 50.8 % utilisation, 2.14 m of wire |
+| setup, slow corner (1.08 V, 125 C) | +0.69 ns |
+| hold, fast corner (1.32 V, -40 C) | +0.09 ns, after 2,811 hold buffers: the smallest margin of the design |
 | routing, LVS, antenna, precheck | 0 routing violations, LVS 0 errors, 0 antenna nets, Tiny Tapeout precheck passed |
 
 Checks that are off or downgraded, and why, with the counts the flow printed: [VERIFICATION.md, section 5](docs/VERIFICATION.md#5-physical-sign-off).
-The demo board's clock comes from its RP2350, not from a crystal; rates scale with the clock, and USB full speed
-(48 MHz) and 10BASE-T (40 MHz within 100 ppm) need the stated clock.
+The demo board's RP2350 makes the project clock from its 12 MHz crystal through a PLL (Tiny Tapeout measured +92 ppm);
+rates scale with the clock. USB full speed needs 48 MHz, and 10BASE-T 40 MHz within 100 ppm, for which Tiny Tapeout
+advises a dedicated oscillator.
 
 ## AI use
 
 The competition asks for AI use to be described.
 
-- **Tools.** Anthropic's Claude, through Claude Code (models Claude Opus 5.5 and Claude Fable 5.2); every commit
-  carries its co-author line.
+- **Tools.** Anthropic's Claude, through Claude Code (mostly Claude Opus 5.5 and Claude Fable 5.2; Claude Haiku
+  5.5 and Claude Opus 5.6 for the last commits). The commits carry its co-author line, one merge commit excepted.
 - **What it wrote.** Most of the Julia source of the core, the assembler, the protocol programs and compiler
   generators, the peer models and tests, the flow scripts and the first drafts of the documents. It also ran the
   tools (simulation, synthesis, place and route) and worked through their failures.
@@ -240,17 +250,18 @@ The competition asks for AI use to be described.
 - **How its output was checked.** Every claim here is tied to a command that reproduces it. The formal properties
   found defects the tests had not (`formal/props`). Before submission, three independent AI reviewers with no access
   to the development history were asked to find reasons this entry would lose; this README, the limits table and
-  the removal of several claims are the result.
+  the removal of several claims are the result, and so is the list of known defects.
 - **What that does not give.** The peer models and the design have the same author, so a shared misreading of a
   specification would pass. No human has reviewed the generated Verilog line by line.
 
-## Quick start (five minutes, no JuliaXLS needed)
+## Quick start (no JuliaXLS needed; the cocotb run takes several minutes)
 
 ```sh
 julia --project=. -e 'using Pkg; Pkg.instantiate()'      # JSON.jl only
 julia --project=. jx/test_protocols.jl                   # core, USB, 10BASE-T, lane, coprocessor, learned engine, BIST
 python3 tools/pwasm.py programs/uart_tx.pws              # assemble a program
 julia --project=. jx/pwc/pwc.jl examples/protocols/mixed.md -o out/    # a table -> a chip image
+pip install -r test/requirements.txt                      # cocotb; Icarus Verilog must be installed
 cd test && make -B                                       # top level in Icarus Verilog (cocotb)
 ```
 

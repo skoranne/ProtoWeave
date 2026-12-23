@@ -55,7 +55,7 @@ been measured on hardware.
 - **Built-in self-test and repair**: March C- memory BIST with a bad-block map, SRAM quarter remapping (QMAP), a
   go/no-go logic-BIST signature (32-bit MISR), and FENCE to hold an SM stopped
 - **Power management**: SRAM enable driven per access (0 % duty with all SMs stopped); integrated clock gates on
-  every register group that has an enable (94 gates, 1,491 of 4,087 flip-flops in the 4.7 layout)
+  every register group that has an enable (100 gates, 1,591 of 4,233 flip-flops in the 4.8 layout)
 - **Host SPI port** (mode 0, SCK up to f<sub>clk</sub>/16): 16-bit word address, 32-bit data, read and write with
   or without address auto-increment; programs and configuration are loaded at run time
 - **Protocol compiler and tools**: JSON or Markdown-table interface description to chip image; assembler; Python
@@ -105,7 +105,7 @@ to Verilog by JuliaXLS. The same function is the cycle-accurate golden model use
 | Package | QFN-64, 9 x 9 mm, 0.5 mm pitch, 4.7 x 4.7 mm exposed pad (substrate / ground) [R1, R2]. Delivered on the TT IHP QFN breakout PCB, which plugs into the TT ETR demo board (RP2350) [R2] |
 | Supplies | 1.2 V core, 3.3 V I/O [R3, R5]. The 8x4 competition tiles receive only the 1.2 V supply [R4] |
 | Clock | 50 MHz maximum (20 ns period), see Section 5.6 |
-| Register ID / version | `0x4A585057` ("JXPW") / `0x00040700` |
+| Register ID / version | `0x4A585057` ("JXPW") / `0x00040800` |
 
 <a id="sec-rev"></a>
 
@@ -115,6 +115,7 @@ to Verilog by JuliaXLS. The same function is the cycle-accurate golden model use
 |---|---|---|
 | 1.0 | 2026-12 | Initial release. Covered core version `0x00040600` (4.6). |
 | 1.1 | 2026-12 | Core version `0x00040700` (4.7). Against 4.6: the XCHG instruction (an OUT that also shifts the pins in, in the same step); the RX FIFO level in the RX read word; a reset synchroniser in `src/project.v` (`rst_n` is asserted asynchronously and released on a clock edge); the lane receiver's done and CRC-good flags are set one clock after the frame end; the FIX engine is removed and its registers `0x496`-`0x49F` are reserved. All programs and compiler images written for 4.6 run unchanged on 4.7 (the whole test set passes on it). |
+| 1.2 | 2026-12 | Core version `0x00040800` (4.8): radio mode, an on/off-keyed carrier from an on-chip ring oscillator and a carrier detector (`docs/RADIO.md`), registers `0x4C0`-`0x4C5`. Build figures of the 4.8 layout |
 
 ---
 
@@ -266,9 +267,9 @@ Notes:
 
 | Corner | Supply | Temperature | Setup slack at 20 ns | Hold slack |
 |---|---|---|---|---|
-| Slow | 1.08 V | 125 °C | +2.37 ns | +0.38 ns |
-| Typical | 1.20 V | 25 °C | +8.27 ns | +0.21 ns |
-| Fast | 1.32 V | -40 °C | +8.82 ns | +0.10 ns |
+| Slow | 1.08 V | 125 °C | +0.69 ns | +0.43 ns |
+| Typical | 1.20 V | 25 °C | +7.64 ns | +0.23 ns |
+| Fast | 1.32 V | -40 °C | +8.36 ns | +0.09 ns |
 
 | Check | Result |
 |---|---|
@@ -279,9 +280,9 @@ Notes:
 | Supplies, shorts and SRAM ports, on the GDS | SRAM supplies on `VPWR` / `VGND`, no supply short, 190 of 190 SRAM ports connected (`tools/layout`) |
 | Simulation of the netlist extracted from the GDS | cocotb gate-level suite, `docs/VERIFICATION.md` section 5.1 |
 | IR drop | **not reported**: the flow's power-grid analysis does not handle the SRAM stripe recipe and gives 12,839 warnings |
-| Static timing | setup and hold met at all three corners; hold closes with 0.10 ns |
+| Static timing | setup and hold met at all three corners; hold closes with 0.09 ns |
 
-All figures are of the version 4.7 build, [`signoff/metrics.json`](signoff/metrics.json). No silicon exists.
+All figures are of the version 4.8 build, [`signoff/metrics.json`](signoff/metrics.json). No silicon exists.
 
 Flow: LibreLane (Tiny Tapeout `tt-gds-action` for ihp-sg13cmos5l). Constraints: `src/protoweave.sdc`, 0.25 ns setup
 uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing derate.
@@ -297,8 +298,8 @@ uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing de
 
 ### 5.6 Switching characteristics
 
-Timing is met at 20 ns (50 MHz) in post-route static timing analysis at all three corners: setup slack +2.37 ns
-(slow), hold slack +0.10 ns (fast), 0 routing violations (LibreLane 3.1.0rc1, version 4.7; Section 5.4).
+Timing is met at 20 ns (50 MHz) in post-route static timing analysis at all three corners: setup slack +0.69 ns
+(slow), hold slack +0.09 ns (fast), 0 routing violations (LibreLane 3.1.0rc1, version 4.8; Section 5.4).
 
 | Parameter | Corner | Min | Typ | Max | Unit |
 |---|---|---|---|---|---|
@@ -350,10 +351,11 @@ The constraints in `src/protoweave.sdc` describe the I/O path of the Tiny Tapeou
 
 | Parameter | Conditions | Value |
 |---|---|---|
-| Total power | Typical corner (1.20 V, 25 °C), f<sub>clk</sub> = 50 MHz, default activity, as the flow reports it | 16.1 mW |
-| Internal power | same | 13.5 mW |
-| Switching power | same | 2.6 mW |
-| Leakage power | same | 38 µW |
+| Total power | Typical corner (1.20 V, 25 °C), f<sub>clk</sub> = 50 MHz, default activity, as the flow reports it | 14.7 mW |
+| Internal power | same | 12.0 mW |
+| Switching power | same | 2.7 mW |
+| Leakage power | same | 37 µW |
+| Radio transmitting into a loop (`docs/RADIO.md`) | I/O supply 3.3 V, two 30 mA pads, 100 ohm in series, SPICE | 52 mW more, about 24 mW of it on the die |
 
 **SRAM enable duty** (fraction of clocks with the SRAM enabled, golden model, `jx/men_duty.jl`):
 
@@ -365,9 +367,9 @@ The constraints in `src/protoweave.sdc` describe the I/O path of the Tiny Tapeou
 | One SPI controller at 1.5 MHz (its maximum at 50 MHz), sending continuously | 12.0 % |
 
 **Clock gating** (synthesis sweep of the 4.6 RTL, which had 4,809 flip-flops with the FIX engine; IHP typical
-library. The 4.7 layout has 94 clock gates on 1,491 of 4,087 flip-flops):
+library. The 4.8 layout has 100 clock gates on 1,591 of 4,233 flip-flops):
 
-| Minimum group width | Clock gates | 94 integrated clock gates, on 1,491 of the 4,087 flip-flops |
+| Minimum group width | Clock gates | Flip-flops gated | Cell area (µm²) |
 |---|---|---|---|
 | no gating | 0 | 0 of 4809 | 596,858 |
 | **1 (used)** | **115** | **1894 (39.4 %)** | **570,615 (-4.4 %)** |
@@ -775,7 +777,7 @@ Access types: R/W = read and write; RO = read only; WO = write only; W/R = write
 | `0x485` | ID | RO | `0x4A585057` | 31:0 | "JXPW" |
 | `0x486` | SMEN | W/R | `0x0` | 3:0 | Write: enable mask (start SMs together). Read: current enables |
 | | | WO | | 11:8 | Divider phase reset for the selected SMs |
-| `0x487` | VERSION | RO | `0x00040700` | 31:0 | Core version 4.7 (4.6: `0x00040600`) |
+| `0x487` | VERSION | RO | `0x00040800` | 31:0 | Core version 4.8 (4.7: `0x00040700`, 4.6: `0x00040600`) |
 
 ### 8.3 Fast serial lane registers (`0x488`-`0x492`)
 
@@ -1142,7 +1144,7 @@ bitloop:
 | Open drain (I2C) | Set ODMASK; add pull-ups on `uio[0]` (SDA) and `uio[1]` (SCL), or use the RP2350 pull-ups |
 | Program size | 256 instructions per SM |
 | Repair state | QMAP and FENCE are lost at power-down: repeat self-test or restore them at every power-up |
-| Clock source | On the Tiny Tapeout demo board the project clock is generated by the RP2350, not by a crystal (Section 5.6). The chip is timed for a 20 ns period (50 MHz). Protocol rates scale with the clock, so the host must give the tools the actual clock (`clock_hz` in a compiler specification) |
+| Clock source | On the Tiny Tapeout demo board the project clock is generated by the RP2350 from its 12 MHz crystal through a PLL (Section 5.6). The chip is timed for a 20 ns period (50 MHz). Protocol rates scale with the clock, so the host must give the tools the actual clock (`clock_hz` in a compiler specification) |
 | Clock tolerance | Protocols with tight tolerance need the stated clock within tolerance: USB full-speed framing needs 48 MHz, 10BASE-T needs 40 MHz within ±100 ppm. A dedicated oscillator on the clock pin is advised for these |
 | Reset | Flip-flops do not start at a known value: assert `rst_n` after power-up |
 | Deselection | When the project is deselected on the demo board it is powered down and loses all state. Reload programs and registers after reselection |
@@ -1180,13 +1182,13 @@ Pmod.
 | Tiles | 8x4 Tiny Tapeout tiles |
 | Process | IHP SG13CMOS5L |
 | Routing layers | Metal1-Metal4 (signal); power on Metal4 / TopMetal1 |
-| Instances | 91,710: 31,086 standard cells (4,087 flip-flops), 60,623 fill and decap cells, 1 macro |
+| Instances | 91,660: 33,215 standard cells (4,233 flip-flops, 289 cells of the ring oscillator), 58,444 fill and decap cells, 1 macro |
 | SRAM macros | 1 (`RM_IHPSG13_1P_1024x32`, 140,183 µm², 4 KB = 1024 x 32), lower-left of the die |
-| Standard-cell area, utilisation | 511,048 µm², 47.9 % |
-| Routed wire length | 1.96 m |
-| Vias | 224,692 |
+| Standard-cell area, utilisation | 542,264 µm², 50.8 % |
+| Routed wire length | 2.14 m |
+| Vias | 240,536 |
 | I/Os | 45 |
-| Clock gates | integrated clock gates on 115 enable groups (synthesis) |
+| Clock gates | 100 integrated clock gates, on 1,591 of the 4,233 flip-flops |
 
 ---
 
@@ -1196,10 +1198,10 @@ Pmod.
 
 | Layer | Method | Result |
 |---|---|---|
-| Golden model | ten suites in `jx/`: the cycle-accurate Julia model against peer models of each protocol (written from the specifications, by the same AI assistant as the design), all host accesses through the bit-level SPI pins | 2,850 checks pass (`docs/VERIFICATION.md`) |
+| Golden model | eleven suites in `jx/`: the cycle-accurate Julia model against peer models of each protocol (written from the specifications, by the same AI assistant as the design), all host accesses through the bit-level SPI pins | 2,914 checks pass (`docs/VERIFICATION.md`) |
 | SRAM enable check | golden model returns garbage from a disabled SRAM (`PW_MEN_X=1`) | all 176 checks of `jx/test_protocols.jl` pass |
-| Generated Verilog against the model | every golden-model trace replayed on the generated Verilog, all outputs every clock. It checks the compiler, not the intent | 449 traces, 74.4 M clocks, 0 mismatches |
-| cocotb, RTL | `test/test.py`: host interface, UART TX, SPI loopback, I2C, UART 8E1, CRC-32, USB LS, 10BASE-T link pulses, lane Ethernet loopback | 9 / 9 pass (see `docs/VERIFICATION.md`) |
+| Generated Verilog against the model | every golden-model trace replayed on the generated Verilog, all outputs every clock. It checks the compiler, not the intent | 495 traces, 103.9 M clocks, 0 mismatches |
+| cocotb, RTL | `test/test.py`: host interface, UART TX, SPI loopback, I2C, UART 8E1, CRC-32, USB LS, 10BASE-T link pulses, lane Ethernet loopback, radio | 10 / 10 pass (see `docs/VERIFICATION.md`) |
 | cocotb, gate level | same benches on the place-and-route netlist, and on the netlist extracted from the GDS, with the sg13cmos5l cell models and the SRAM model | 9 / 9 pass on both |
 | Formal | temporal properties of six control blocks (`formal/props`, JuliaXLS `@properties`); Lean 4 proofs of UART, SPI and I2C program properties on the ISA semantics; SymbiYosys proofs of RTL invariants P1-P6 | 248 properties hold, 26 refuted as expected; Lean proofs complete; SymbiYosys not repeated on 4.7; RTL-to-gate equivalence is not closed (`docs/FORMAL.md`) |
 | Physical | routing, LVS, antenna, precheck, setup and hold at three corners, supplies and SRAM ports on the GDS | 0 violations / met; no IR-drop figure (Section 5.4) |
@@ -1252,7 +1254,7 @@ Pmod.
 
 The golden-model tests and the protocol compiler need only Julia with JSON.jl, and Python 3. Building the RTL, the
 trace replay and `formal/props` need JuliaXLS, the author's Julia high-level-synthesis framework
-(<https://juliaxls.ai>); its source is not public at the time of writing.
+(<https://juliaxls.ai>); it is not public. `jx/xls/regen.sh` rebuilds `src/pw_core.v` from the XLS IR with public tools.
 
 ### 13.3 Example programs (`programs/`)
 

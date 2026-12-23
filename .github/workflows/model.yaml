@@ -52,3 +52,6 @@ jobs:
 
       - name: IRIG-B, heartbeat
         run: julia --project=. jx/test_time.jl
+
+      - name: Radio mode
+        run: julia --project=. jx/test_radio.jl

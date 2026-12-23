@@ -1,7 +1,7 @@
 # FIX and SoupBinTCP sessions in software
 
 Four protocol-compiler families for the session side of trading links. They are software only: state-machine
-programs on the frozen silicon, compiled from a spec like any other protocol. No register, pin or gate of the chip
+programs on the unchanged 4.7 silicon, compiled from a spec like any other protocol. No register, pin or gate of the chip
 changed for them.
 
 | family | SMs | instructions | what the chip does |

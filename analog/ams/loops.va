@@ -1,0 +1,14 @@
+// Two magnetically coupled loops, each an inductor with its loss resistance.
+`include "constants.vams"
+`include "disciplines.vams"
+module pw_loops(a1, b1, a2, b2);
+  inout a1, b1, a2, b2;  electrical a1, b1, a2, b2;
+  branch (a1, b1) p;  branch (a2, b2) s;
+  parameter real l = 1e-6;            // H
+  parameter real r = 1.704;           // ohm: Q = 50 at 13.56 MHz
+  parameter real k = 1e-3;            // coupling factor: 0.0056 at 50 mm, 0.00075 at 100 mm for 25 mm loops
+  analog begin
+    V(p) <+ r * I(p) + ddt(l * I(p) + k * l * I(s));
+    V(s) <+ r * I(s) + ddt(l * I(s) + k * l * I(p));
+  end
+endmodule

@@ -2,7 +2,7 @@
 
 **The tool.** JuliaXLS has an operator-sharing checker (`OpSharing`, `scripts/op_sharing.jl` in the JuliaXLS
 repository; JuliaXLS is the author's Julia high-level-synthesis framework, https://juliaxls.ai, and its source is
-not public at the time of writing, so the commands below need a checkout of it). It reads XLS IR, and for every large operator computes the condition under which the operator's
+not public, so the commands below need a checkout of it). It reads XLS IR, and for every large operator computes the condition under which the operator's
 result can reach an output, a state update or a channel. Two operators of one kind whose conditions never hold
 together are mutually exclusive, so one operator can do both jobs.
 

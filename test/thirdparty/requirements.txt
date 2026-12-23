@@ -1,0 +1,4 @@
+cocotb==2.0.1
+cocotbext-uart==0.1.4
+cocotbext-spi==0.6.2
+cocotbext-i2c==0.1.2
