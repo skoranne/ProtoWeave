@@ -202,40 +202,43 @@ Flow: Tiny Tapeout's `tt_tool.py`, LibreLane 3.1.0rc1 in its official image (Ope
 PDK IHP SG13CMOS5L, 8x4 tiles. Constraints: [`src/protoweave.sdc`](../src/protoweave.sdc), 22 ns clock (45.45 MHz),
 0.25 ns setup and 0.05 ns hold uncertainty, 5 % derate. The figures below are in
 [`signoff/metrics.json`](signoff/metrics.json) and [`signoff/sta_summary.rpt`](signoff/sta_summary.rpt), the flow's
-own files of this build. The figures are of one run. The flow is not fully repeatable: 4.8 built on one day and stopped on
+own files of the build that is submitted: the `gds` workflow on GitHub for commit `6cfad08`
+([run 51512391996](https://github.com/skoranne/ProtoWeave/actions/runs/51512391996)). The figures are of one run. The flow is not fully repeatable: 4.8 built on one day and stopped on
 another with the same design sources, when the resizer met a long wire into a protected cell of the ring oscillator
 (`RSZ-3006`). In 4.9 ordinary buffers (`osc.iso*` in `src/pw_ro.v`) stand between such wires and the ring.
 
 | check | result |
 |---|---|
-| setup, slow corner (1.08 V, 125 C) | +3.08 ns at 22 ns, 0 violations |
-| setup, typical (1.20 V, 25 C) / fast (1.32 V, -40 C) | +8.54 ns / +9.34 ns |
-| hold, fast corner | **+0.20 ns**, 0 violations |
-| hold, typical / slow | +0.35 ns / +0.62 ns |
+| setup, slow corner (1.08 V, 125 C) | **+0.19 ns** at 22 ns, 0 violations |
+| setup, typical (1.20 V, 25 C) / fast (1.32 V, -40 C) | +8.25 ns / +9.59 ns |
+| hold, fast corner | **+0.23 ns**, 0 violations |
+| hold, typical / slow | +0.37 ns / +0.61 ns |
 | detailed routing | 0 violations |
 | LVS (Magic extraction, Netgen) | match, 0 errors |
-| antenna | 0 violating nets (164 antenna cells) |
+| antenna | 0 violating nets (150 antenna cells) |
 | Tiny Tapeout precheck (KLayout DRC deck, pins, boundary, cell names) | passed |
-| cells | 36,682 standard cells (4,233 flip-flops, 106 clock gates, 11,200 timing and clock buffers, 289 cells of the ring) and the SRAM macro; 55,048 fill and decap |
-| cell area, utilisation | 591,995 µm², 55.4 % |
-| wire length, vias | 2.27 m, 259,647 |
-| power as the flow reports it (vectorless) | 15.0 mW |
+| cells | 36,630 standard cells (4,233 flip-flops, 105 clock gates, 11,604 timing and clock buffers, 289 cells of the ring) and the SRAM macro; 54,761 fill and decap |
+| cell area, utilisation | 592,683 µm², 55.5 % |
+| wire length, vias | 2.42 m, 263,315 |
+| power as the flow reports it (vectorless) | 12.9 mW |
 
 **Clock.** The layout is constrained to 22 ns (45.45 MHz) at the slowest corner (1.08 V, 125 C). The examples and the default
-clock are 50 MHz. Taking the 2 ns off the slacks above, this build also meets 50 MHz: by 6.5 ns at the typical corner and by
-about 1.1 ns at the slowest. Only 45.45 MHz is promised there, because another build of the same design may have less.
+clock are 50 MHz. Taking the 2 ns off the slacks above, this build meets 50 MHz at the typical corner (by 6.3 ns) and at the
+fast one, and misses it at the slowest by about 1.8 ns: about 45.8 MHz is its limit at 1.08 V, 125 C. A local build with the
+same sources and settings had +3.08 ns at the slow corner and +0.20 ns of hold (36,682 cells): the placement differs from
+run to run, and the one that counts is the GitHub build above.
 Protocol rates scale with the clock, and every tool takes the actual one.
 
 **Why 22 ns.** At 20 ns the slow-corner result depends on the placement, which differs from run to run: 4.8 gave +0.69 ns, 4.9
 -0.73 ns, and -1.24 ns with a slightly larger hold margin. The longest paths are in the state machines' shared datapath. A build that
 passes only sometimes is not a submission, so the constraint was relaxed.
 
-**Hold is the smallest margin.** It closes with +0.20 ns at the fast corner, after 5,484 hold buffers (4,401 after clock-tree
-synthesis and 1,083 after global routing, from the flow's logs), and does not depend on the clock. The
+**Hold.** It closes with +0.23 ns at the fast corner, after 5,472 hold buffers (4,412 after clock-tree
+synthesis and 1,060 after global routing, from the flow's logs), and does not depend on the clock. The
 cause is about 0.5 ns of clock skew between flip-flops on the clock tree and flip-flops behind a clock gate (every
 group of flip-flops with a common enable has one). The margin asked of the tool matters:
 with 0.15 ns after both repair steps, builds of 4.9 ended between +0.06 ns and violations at the fast corner; with 0.2 and
-0.25 ns one gave +0.15 ns, and with the 0.25 and 0.3 ns used here this one gave the figure above. A re-harden will move it. Timing is checked with one
+0.25 ns one gave +0.15 ns, and with the 0.25 and 0.3 ns used here a local build gave +0.20 ns and the GitHub build +0.23 ns. A re-harden will move it. Timing is checked with one
 set of wire parasitics (nominal), as Tiny Tapeout's flow does it: there is no RC min / max corner behind these slacks.
 
 **Checks that are off, downgraded or noisy**, with the flow's own counts:
@@ -245,8 +248,8 @@ set of wire parasitics (nominal), as Tiny Tapeout's flow does it: there is no RC
 | OpenROAD PSM power-grid check | 12,839 violations as warnings, among them `Unconnected instance sram0/VDD!`; `ERROR_ON_PDN_VIOLATIONS` off | PSM does not follow the Tiny Tapeout SRAM stripe recipe (TT's own SRAM example fails the same way). The supplies are checked on the GDS instead: section 5.1 |
 | IR-drop report | off (`RUN_IRDROP_REPORT`) | needs the same PSM grid; **no IR-drop number exists for this build** |
 | Magic DRC, KLayout DRC, KLayout XOR in the flow | off: Tiny Tapeout's generated configuration turns them off | the precheck runs the KLayout DRC deck on the final GDS |
-| Magic illegal overlaps | 46, as warnings (Tiny Tapeout's configuration does not make them errors) | not looked into one by one; LVS, the precheck's DRC and the checks of section 5.1 pass |
-| max slew / max capacitance / max fan-out | 18 / 6 / 12 violations | design-rule limits, not timing failures |
+| Magic illegal overlaps | 24, as warnings (Tiny Tapeout's configuration does not make them errors) | not looked into one by one; LVS, the precheck's DRC and the checks of section 5.1 pass |
+| max slew / max capacitance / max fan-out | 11 / 7 / 6 violations | design-rule limits, not timing failures |
 | lint | 1 warning | |
 | yosys equivalence step (`RUN_EQY`) | off | section 2 |
 
@@ -262,15 +265,15 @@ inside of the macro included, and check what usually goes wrong with a macro:
 | top-level `VPWR` / `VGND` | one net each |
 | SRAM supplies | `VDD!` and `VDDARRAY!` on `VPWR`, `VSS!` on `VGND` |
 | labelled supply nets of any cell that do not reach `VPWR` / `VGND` | 0 |
-| placed cells with supply on `VPWR` and ground on `VGND` | 91,731 of 91,731 |
+| placed cells in the GDS | 91,392: the 36,631 of the netlist below and 54,761 fill and decap |
 | SRAM signal ports found in the layout / reaching no other cell | 190 / 0 |
-| cells found in the GDS | 36,683: 4,233 flip-flops, 106 clock gates, 1 SRAM, as in the flow's report |
+| cells found in the GDS | 36,631: 4,233 flip-flops, 105 clock gates, 1 SRAM, as in the flow's report |
 | pins that are no port of the cell model, open inputs, nets with two drivers, nets without a driver | 0, 0, 0, 0 |
 | cocotb gate-level suite on the netlist extracted from the GDS | 9 / 9, `test_radio` skipped |
-| net cross-check of the DEF and the cell layouts (MAGPARSER `db_netxcheck`): 36,338 nets, 5.50 M shapes | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
+| net cross-check of the DEF and the cell layouts (MAGPARSER `db_netxcheck`): 36,303 nets, 5.52 M shapes | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
 
-The checks can fail: a Metal4 bar across the power stripes, the removal of the power shapes over the macro and the
-deletion of one routing via are each reported.
+These checks were run on the submitted GDS (GitHub's build of `6cfad08`). They can fail: a Metal4 bar across the power
+stripes, the removal of the power shapes over the macro and the deletion of one routing via are each reported, on this GDS.
 
 Limits: no devices are extracted, so the inside of each cell and of the macro is IHP's; unlabelled metal inside
 the macro is not checked; the simulation is functional, without delays (the extracted parasitics are in the static

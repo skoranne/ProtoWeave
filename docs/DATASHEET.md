@@ -268,9 +268,9 @@ Notes:
 
 | Corner | Supply | Temperature | Setup slack at 22 ns | Hold slack |
 |---|---|---|---|---|
-| Slow | 1.08 V | 125 °C | +3.08 ns | +0.62 ns |
-| Typical | 1.20 V | 25 °C | +8.54 ns | +0.35 ns |
-| Fast | 1.32 V | -40 °C | +9.34 ns | +0.20 ns |
+| Slow | 1.08 V | 125 °C | +0.19 ns | +0.61 ns |
+| Typical | 1.20 V | 25 °C | +8.25 ns | +0.37 ns |
+| Fast | 1.32 V | -40 °C | +9.59 ns | +0.23 ns |
 
 | Check | Result |
 |---|---|
@@ -281,9 +281,9 @@ Notes:
 | Supplies, shorts and SRAM ports, on the GDS | SRAM supplies on `VPWR` / `VGND`, no supply short, 190 of 190 SRAM ports connected (`tools/layout`) |
 | Simulation of the netlist extracted from the GDS | cocotb gate-level suite, `docs/VERIFICATION.md` section 5.1 |
 | IR drop | **not reported**: the flow's power-grid analysis does not handle the SRAM stripe recipe and gives 12,839 warnings |
-| Static timing | setup and hold met at all three corners; hold closes with 0.20 ns |
+| Static timing | setup and hold met at all three corners; the slow corner's setup closes with 0.19 ns, hold with 0.23 ns |
 
-All figures are of the version 4.9 build, [`signoff/metrics.json`](signoff/metrics.json). No silicon exists.
+All figures are of the version 4.9 build that is submitted (the `gds` workflow on GitHub, commit `6cfad08`), [`signoff/metrics.json`](signoff/metrics.json). No silicon exists.
 
 Flow: LibreLane (Tiny Tapeout `tt-gds-action` for ihp-sg13cmos5l). Constraints: `src/protoweave.sdc`, 0.25 ns setup
 uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing derate.
@@ -299,10 +299,10 @@ uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing de
 
 ### 5.6 Switching characteristics
 
-Timing is met at 22 ns (45.45 MHz) in post-route static timing analysis at all three corners: setup slack +3.08 ns
-(slow), hold slack +0.20 ns (fast), 0 routing violations (LibreLane 3.1.0rc1, version 4.9; Section 5.4). At 20 ns (50 MHz)
-the typical corner has +6.54 ns and the fast corner +7.34 ns of setup slack; the slow corner of this
-build has about +1.1 ns, but only 45.45 MHz is promised there: another build may have less.
+Timing is met at 22 ns (45.45 MHz) in post-route static timing analysis at all three corners: setup slack +0.19 ns
+(slow), hold slack +0.23 ns (fast), 0 routing violations (LibreLane 3.1.0rc1, version 4.9; Section 5.4). At 20 ns (50 MHz)
+the typical corner has +6.25 ns and the fast corner +7.59 ns of setup slack; the slow corner of this
+build misses 20 ns by about 1.8 ns, so at 1.08 V and 125 °C it is rated for 45.45 MHz (about 45.8 MHz is its limit).
 
 | Parameter | Corner | Min | Typ | Max | Unit |
 |---|---|---|---|---|---|
@@ -1186,13 +1186,13 @@ Pmod.
 | Tiles | 8x4 Tiny Tapeout tiles |
 | Process | IHP SG13CMOS5L |
 | Routing layers | Metal1-Metal4 (signal); power on Metal4 / TopMetal1 |
-| Instances | 91,731: 36,682 standard cells (4,233 flip-flops, 289 cells of the ring oscillator), 55,048 fill and decap cells, 1 macro |
+| Instances | 91,392: 36,630 standard cells (4,233 flip-flops, 289 cells of the ring oscillator), 54,761 fill and decap cells, 1 macro |
 | SRAM macros | 1 (`RM_IHPSG13_1P_1024x32`, 140,183 µm², 4 KB = 1024 x 32), lower-left of the die |
-| Standard-cell area, utilisation | 591,995 µm², 55.4 % |
-| Routed wire length | 2.27 m |
-| Vias | 259,647 |
+| Standard-cell area, utilisation | 592,683 µm², 55.5 % |
+| Routed wire length | 2.42 m |
+| Vias | 263,315 |
 | I/Os | 45 |
-| Clock gates | 106 integrated clock gates, on 1,597 of the 4,233 flip-flops |
+| Clock gates | 105 integrated clock gates, on 1,596 of the 4,233 flip-flops |
 
 ---
 

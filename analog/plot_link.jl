@@ -103,8 +103,11 @@ end
 
 function post_figure(dir, out)
     n, d = readraw(joinpath(dir, "post_tt.raw")); t = 1e9 .* column(n, d, "time"); c(x) = column(n, d, x)
+    # TUNE from the netlist's title line, the cells from its instance lines
+    sp = readlines(joinpath(dir, "post_tt.spice"))
+    tune = match(r"TUNE (\d+)", sp[1])[1]; ncell = count(l -> startswith(l, "X") || startswith(l, "x"), sp)
     figure(joinpath(out, "post_layout_start.svg"), "After layout: the ring and its gates as transistors with the extracted wires",
-           "Typical corner, TUNE 69, routed RC of the 305 cells between the ring and the two pads. The key is on for 1 us; the ring runs all the time.",
+           "Typical corner, TUNE $tune, routed RC of the $ncell cells between the ring and the two pads. The key is on for 1 us; the ring runs all the time.",
            [Panel("Key", "", t, c("v(key)"), 0.0, 1.3, "V"), Panel("Ring oscillator", "osc.obuf output", t, c("v(ro)"), 0.0, 1.3, "V"),
             Panel("uio_out[0] (P)", "to the pad", t, c("v(p_out)"), 0.0, 1.3, "V"), Panel("uio_out[1] (N)", "the complement", t, c("v(n_out)"), 0.0, 1.3, "V")],
            250.0, 1550.0; tlabel="time (ns)", scale=1.0, nx=13)

@@ -49,7 +49,7 @@ db_def2oasis runs/wokwi/final/def/tt_um_jxls_protoweave.def lake.oas --lef tech.
 db_netxcheck lake.oas errors.oas --csv errors.csv
 ```
 
-## Results on the 4.9 build (22 ns)
+## Results on the submitted 4.9 build (22 ns, GitHub's `gds` workflow, commit `6cfad08`)
 
 | check | result |
 |---|---|
@@ -57,15 +57,15 @@ db_netxcheck lake.oas errors.oas --csv errors.csv
 | top-level nets named `VPWR` / `VGND` | 1 / 1 |
 | SRAM supplies | `VDD!` and `VDDARRAY!` on `VPWR`, `VSS!` on `VGND` |
 | labelled supply nets of any cell not on `VPWR` / `VGND` | 0 |
-| placed cells with supply on `VPWR` and ground on `VGND` | 91,731 of 91,731 (36,682 logic cells, 55,048 fill and decap, the macro) |
+| placed cells in the GDS | 91,392: 36,631 in the netlist (36,630 logic cells and the macro), 54,761 fill and decap |
 | SRAM signal ports found in the layout / reaching no other cell | 190 / 0 |
-| cells in the netlist from the GDS | 36,683: 4,233 flip-flops, 106 clock gates, 1 SRAM; the counts of the flow's report |
+| cells in the netlist from the GDS | 36,631: 4,233 flip-flops, 105 clock gates, 1 SRAM; the counts of the flow's report |
 | pins that are no port of the model, open inputs, nets with two drivers, nets without a driver | 0, 0, 0, 0 |
 | cocotb gate-level suite on the netlist from the GDS | 9 / 9 pass |
-| net cross-check (36,338 DEF nets, 5.50 M shapes, 861,054 pin probes) | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
+| net cross-check (36,303 DEF nets, 5.52 M shapes, 860,224 pin probes) | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
 | a Metal4 bar across the power stripes (`mutate=short`) | reported: one net carries `VPWR` and `VGND` |
 | the power shapes over the macro removed (`mutate=open`) | reported: `VDD!`, `VDDARRAY!`, `VSS!` of the macro not connected |
-| one routing via deleted (`mutate_gds.py`, the 50,000th `Via2_YX`; the three fault injections were run on the 4.7 layout) | reported: a net with one load and no driver |
+| one routing via deleted (`mutate_gds.py`, the 50,000th `Via2_YX`) | reported: a net with five loads and no driver |
 
 The extraction of the GDS takes 12 s, the cross-check 5 s.
 

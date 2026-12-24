@@ -32,17 +32,18 @@ delay cells in a loop: 24 fixed, and eight segments of 1, 2, 4 ... 128 cells, ea
 TUNE. 279 delay cells, 8 multiplexers, 4,700 um2. It is the only part of ProtoWeave that is not generated from the
 Julia source: it is not a function of a clock.
 
-Half period = (10.4 + 0.38 TUNE) ns at the typical corner. These are the cell and wire delays of the routed layout,
+Half period = (10.7 + 0.38 TUNE) ns at the typical corner. These are the cell and wire delays of the routed layout,
 summed round the loop from the post-layout SDF (`tools/timing/ro_freq.jl`):
 
 | Corner | TUNE = 0 | TUNE = 255 | TUNE for 6.78 MHz | TUNE for 13.56 MHz |
 |---|---|---|---|---|
-| fast, 1.32 V, -40 C | 71.3 MHz | 6.89 MHz | 255 (6.89 MHz) | 116 |
-| typical, 1.20 V, 25 C | 48.0 MHz | 4.66 MHz | 166 | 69 |
-| slow, 1.08 V, 125 C | 30.1 MHz | 2.92 MHz | 95 | 33 |
+| fast, 1.32 V, -40 C | 69.3 MHz | 6.93 MHz | 255 (6.93 MHz) | 115 |
+| typical, 1.20 V, 25 C | 46.6 MHz | 4.69 MHz | 168 | 69 |
+| slow, 1.08 V, 125 C | 29.2 MHz | 2.94 MHz | 95 | 32 |
 
-These are the figures of the 4.8 layout; the 4.9 layout is placed anew, so each chip's TUNE will differ a little (the host
-measures it). The first radio build had longer wires in the ring and ran 7 % slower at
+These are the figures of the submitted 4.9 layout (4.8's were within 3 %, with TUNE 69 and 33 for 13.56 MHz at the
+typical and slow corners); each chip's TUNE will differ a little (the host measures it). The SDF sums come out about 1 %
+faster than the transistor-level simulation of the same routed ring (stage 3 below). The first radio build had longer wires in the ring and ran 7 % slower at
 TUNE 62; the behavioural models (`src/pw_ro.v`, `jx/pw_sim.jl`) keep its constants, 12.9 + 0.394 TUNE. Every corner
 reaches 6.9 to 30 MHz. One step of TUNE is 1.1 % at 13.56 MHz. The resizer is told not to touch the ring
 (`RSZ_DONT_TOUCH_RX`; from 4.9 on ordinary buffers stand in front of its control inputs, so that the long wires to them can
@@ -144,8 +145,8 @@ Not built. What the design assumes:
 
 ## The link in three stages
 
-All of this was run on version 4.8 and its layout. Version 4.9 has the same radio logic and a new placement; the third stage
-has not been repeated on it.
+Stages 1 and 2 were run on version 4.8; version 4.9 has the same radio logic. Stage 3 was run on the submitted 4.9 layout
+(GitHub's build of commit `6cfad08`, the GDS that goes to Tiny Tapeout).
 
 The order is that of an analogue design: settle the protocol with behavioural models, replace the models by transistors,
 then add the layout. The message is `BANSHEE`, seven UART bytes at 115200 baud on a 13.6 MHz carrier. Chip A's ring is
@@ -199,25 +200,29 @@ through the threshold for about 2 us, and the detector wants two equal windows. 
 
 ### Stage 3: after layout
 
-The netlist of the routed chip gives the ring and the 16 gates between it and the two pads; the SPEF gives 1.6 pF and 648
-resistors on their nets. They are simulated for one 1 us burst of the key, with a time step of at most 0.1 ns. That gives the
+The netlist of the routed chip gives the ring (289 cells) and the 14 gates between it and the two pads; the SPEF gives 1.5 pF
+and 687 resistors on their nets. They are simulated for one 1 us burst of the key, with a time step of at most 0.1 ns. That gives the
 period, the duty cycle and the delay of every edge; `link_cosim.jl` then sends the whole message with those edges through
 the pads and loops, since simulating the ring for the 0.7 ms of the message is out of reach.
 
 | transistors | TUNE | carrier | from the layout's SDF | high time, P / N | ring to output, rise / fall of P, rise / fall of N | signal at the input pad, k = 0.001 | chip B decodes |
 |---|---:|---:|---:|---:|---:|---:|---|
 | typical, before layout | 76 | 13.49 MHz | | 51.3 / 48.4 % | 0.59 / 0.51, 0.64 / 0.52 ns | not run | |
-| typical, 1.20 V, 25 C | 69 | 13.43 MHz | 13.61 MHz | 50.5 / 47.9 % | 1.66 / 1.15, 2.02 / 1.36 ns | 77 mV | `BANSHEE` |
-| slow, 1.08 V, 125 C | 33 | 13.38 MHz | 13.58 MHz | 50.2 / 47.3 % | 2.68 / 1.85, 3.25 / 2.21 ns | 50 mV | `BANSHEE` |
-| fast, 1.32 V, -40 C | 113 | 13.68 MHz | 13.75 MHz | 50.4 / 48.5 % | 1.07 / 0.75, 1.30 / 0.88 ns | 106 mV | `BANSHEE` |
+| typical, 1.20 V, 25 C | 68 | 13.57 MHz | 13.71 MHz | 50.1 / 47.9 % | 1.85 / 1.06, 2.19 / 1.53 ns | 120 mV | `BANSHEE`, no framing error |
+| slow, 1.08 V, 125 C | 32 | 13.37 MHz | 13.54 MHz | 49.6 / 47.3 % | 2.98 / 1.70, 3.52 / 2.49 ns | 67 mV | `BANSHEE`, no framing error |
+| fast, 1.32 V, -40 C | 114 | 13.53 MHz | 13.68 MHz | 50.2 / 48.6 % | 1.20 / 0.70, 1.42 / 1.01 ns | 145 mV | `BANSHEE`, no framing error |
+
+TUNE was set per corner by interpolating a sweep of three settings on the same layout (transistors, extracted RC) to 13.56 MHz. The signal is
+the largest excursion of chip B's input pad from that corner's threshold during the fourth byte.
 
 ![After layout: key, ring, and the two pad signals](radio/post_layout_start.svg)
 
-The wires slow the loop by as much as seven steps of TUNE. The gates to the pads add 1 to 3 ns and a few tenths of a
-nanosecond between P and N, against a period of 74 ns. The carrier starts and stops within 3 ns of the key; the pulse at
-either end can be short (4.5 ns in one case), which the loop does not notice. Each corner uses its own pads, supplies,
+The wires slow the loop by about seven steps of TUNE (at TUNE 76 the routed ring gives 12.55 MHz, against 13.49 MHz
+before layout). The gates to the pads add 1 to 3.5 ns and a few tenths of a nanosecond between P and N, against a period
+of 74 ns. The carrier starts and stops within 3 ns of the key; the pulse at either end can be short (7.8 ns at the
+shortest), which the loop does not notice. Each corner uses its own pads, supplies,
 and a bias set 20 mV below that corner's threshold. The signals differ mostly by how near the tuned carrier is to the
-loops' 13.56 MHz (1.3 % low at the slow corner) and by the strength of the pads.
+loops' 13.56 MHz (1.4 % low at the slow corner) and by the strength of the pads.
 
 Not in any stage: jitter of the ring, supply noise from the chip's own logic, the package, the Tiny Tapeout multiplexer
 between the tile and the pads, which pad cell the shuttle uses, interference, and a real antenna. ngspice's Verilog
@@ -226,14 +231,15 @@ be that much off, against 20 ns between samples.
 
 ## Results of hardening
 
-LibreLane 3.1.0rc1, the Tiny Tapeout flow, run locally. The first three rows are without the FIX engine; the others are
+LibreLane 3.1.0rc1, the Tiny Tapeout flow, run locally except the first row, which is GitHub's build of the submitted commit. The first four rows are without the FIX engine; the others are
 the history on the core that still had the FIX engine, and explain why that engine and the radio did not fit together. The only setting varied is the hold margin of the
 timing repair after global routing (`GRT_RESIZER_HOLD_SLACK_MARGIN`). Worst slack after routing, with the number of
 violating endpoints:
 
 | Build | Margin | Hold, fast corner | Setup, slow corner | Routing DRC | LVS, antenna |
 |---|---|---|---|---|---|
-| **4.9: this repository, 22 ns clock** | 0.30 ns | **+0.20 ns** | **+3.08 ns** | 0 | pass: flow complete, precheck passes |
+| **4.9: this repository, 22 ns clock, GitHub `gds` workflow (the submitted GDS)** | 0.30 ns | **+0.23 ns** | **+0.19 ns** | 0 | pass: flow complete, precheck passes |
+| 4.9, the same sources, local run | 0.30 ns | +0.20 ns | +3.08 ns | 0 | pass: flow complete, precheck passes |
 | 4.9, 20 ns | 0.15 ns | +0.042 ns | -0.73 ns | 0 | fails setup at the slow corner |
 | 4.8, radio, no FIX engine, 20 ns | 0.15 ns | **+0.089 ns** | **+0.69 ns** | 0 | pass: flow complete, precheck passes |
 | 4.7 (`421f10f`) | 0.05 ns | -0.041 ns (3) | +2.13 ns | 0 | pass |

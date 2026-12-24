@@ -163,7 +163,7 @@ something closer to silicon ([RADIO.md](docs/RADIO.md)). These runs were made on
 |---|---|---|
 | 1. mixed signal | the RTL of two whole chips, programmed over SPI; Verilog-A pads, coupled coils and noise | chip B's host reads "BANSHEE" |
 | 2. before layout | the PDK's transistors for the pads, driven by chip A's own pad edges | "BANSHEE" at 0.28 V and at 94 mV of signal; nothing at 9 mV, as expected |
-| 3. after layout | the ring and every gate to the pads as transistors with the routed wires; the message sent with the edges they give | "BANSHEE" at the typical, slow and fast corners (77, 50 and 106 mV) |
+| 3. after layout | the ring and every gate to the pads as transistors with the routed wires of the submitted layout; the message sent with the edges they give | "BANSHEE" at the typical, slow and fast corners (120, 67 and 145 mV) |
 
 ![One byte over the air, from the UART line of chip A to the detector of chip B](docs/radio/link_byte.svg)
 
@@ -223,20 +223,23 @@ frame codec, and USB full speed is a loopback. [VERIFICATION.md](docs/VERIFICATI
 
 ## Physical result
 
-Tiny Tapeout flow (LibreLane 3.1.0rc1, IHP SG13CMOS5L), timed for 22 ns (45.45 MHz) at the slowest corner, version 4.9:
+Tiny Tapeout flow (LibreLane 3.1.0rc1, IHP SG13CMOS5L), timed for 22 ns (45.45 MHz) at the slowest corner, version 4.9.
+The figures are those of the GDS that is submitted, built by this repository's `gds` workflow on GitHub:
 
 | | |
 |---|---|
 | die, SRAM | 1724.16 x 710.64 µm (8x4 tiles); one 1024 x 32 macro |
-| cells | 36,682 standard cells (4,233 flip-flops, 106 clock gates), 55.4 % utilisation, 2.27 m of wire |
-| setup, slow corner (1.08 V, 125 C) | +3.08 ns at 22 ns |
-| setup, typical corner (1.20 V, 25 C) | +8.54 ns at 22 ns |
-| hold, fast corner (1.32 V, -40 C) | +0.20 ns, after 5,484 hold buffers: the smallest margin of the design |
+| cells | 36,630 standard cells (4,233 flip-flops, 105 clock gates), 55.5 % utilisation, 2.42 m of wire |
+| setup, slow corner (1.08 V, 125 C) | +0.19 ns at 22 ns: the smallest margin of this build |
+| setup, typical corner (1.20 V, 25 C) | +8.25 ns at 22 ns |
+| hold, fast corner (1.32 V, -40 C) | +0.23 ns, after 5,472 hold buffers |
 | routing, LVS, antenna, precheck | 0 routing violations, LVS 0 errors, 0 antenna nets, Tiny Tapeout precheck passed |
 
-**Clock.** The layout is constrained to 22 ns (45.45 MHz) at the slowest corner (1.08 V, 125 C). The examples and the default
-clock are 50 MHz. Taking the 2 ns off the slacks above, this build also meets 50 MHz: by 6.5 ns at the typical corner and by
-about 1.1 ns at the slowest. Only 45.45 MHz is promised there, because another build of the same design may have less.
+**Clock.** The layout is constrained to 22 ns (45.45 MHz) at the slowest corner (1.08 V, 125 C), and this build meets
+that with +0.19 ns, which makes about 45.8 MHz its limit there. The examples and the default clock are 50 MHz. Taking the
+2 ns off the slacks above, 50 MHz is met at the typical corner (by 6.3 ns) and at the fast one, not at the slowest: there
+it misses 20 ns by about 1.8 ns. A local build with the same sources and settings had +3.08 ns at the slow corner; the placement differs
+from run to run ([VERIFICATION.md, section 5](docs/VERIFICATION.md#5-physical-sign-off)).
 Protocol rates scale with the clock, and every tool takes the actual one.
 
 Checks that are off or downgraded, and why, with the counts the flow printed: [VERIFICATION.md, section 5](docs/VERIFICATION.md#5-physical-sign-off).
