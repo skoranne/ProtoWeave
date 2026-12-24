@@ -115,6 +115,7 @@ specification. Roles, rates, the chip / host split and the test behind each row:
 | LIN, DMX512, MIDI, 1-Wire, WS2812 | commander and responder, 512 slots, standard and overdrive | bit timing, breaks, slots |
 | AXI4-Stream, 4-phase, 2-phase, credit links | source and sink with back-pressure | handshakes, credits |
 | ITCH / MoldUDP64, OUCH / SoupBinTCP | feed filter; order gate with risk checks. Bytes arrive over a pin handshake, not over UDP | parsing, filtering, gating |
+| radio link, air gap ([RADIO.md](docs/RADIO.md)) | UART at 115200 baud between two chips with no wire, on a 13.56 MHz on/off-keyed carrier through two coupled loops: the message `BANSHEE` decoded in mixed-signal, transistor-level and post-layout simulation, at all three corners on the submitted layout. Any protocol with one line per direction rides on it. External loop antennas needed | carrier from the on-chip ring oscillator (tuned per chip), keying, carrier detection |
 | several at once | UART + SPI + I2C + CAN on the four machines; USB full speed or 10BASE-T on the lane beside them | |
 
 ## The protocol compiler
@@ -157,7 +158,8 @@ lost is the rate (the engine took a byte per clock, a state machine takes a byte
 **The air-gapped link (a stretch goal, new in 4.8).** Two chips exchange data with no wire between them: one keys the carrier of an
 on-chip ring oscillator onto a pad, the other detects it on an input pin, and any protocol with one line per
 direction rides on it. The idea is the author's. It has been simulated in three stages, each replacing models by
-something closer to silicon ([RADIO.md](docs/RADIO.md)). These runs were made on 4.8; 4.9 does not change the radio's logic:
+something closer to silicon ([RADIO.md](docs/RADIO.md)). Stages 1 and 2 were run on 4.8 (4.9 does not change the radio's
+logic), stage 3 on the submitted 4.9 layout:
 
 | stage | what is real in it | result |
 |---|---|---|
