@@ -55,3 +55,6 @@ jobs:
 
       - name: Radio mode
         run: julia --project=. jx/test_radio.jl
+
+      - name: Version 4.9 (fixed defects, directed tests, compiler checks)
+        run: julia --project=. jx/test_v49.jl

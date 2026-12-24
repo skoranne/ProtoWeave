@@ -5,7 +5,8 @@ pad, the other detects that carrier on an input pin. The carrier is on/off keyed
 lane drives, and the detector's result is a virtual pin, so the protocols themselves do not change: a UART program
 that wrote to a pad writes to the key, and one that read a pad reads the virtual pin.
 
-It is part of version 4.8 and closes timing in the 8x4 tile at 50 MHz, since the FIX engine left room for it (Results).
+It came with version 4.8, is part of 4.9 unchanged in its logic, and closes timing in the 8x4 tile at 22 ns (45.45 MHz) at the
+slowest corner (Results).
 The link has been simulated from the RTL of two chips down to the extracted layout of the transmitter
 ([below](#the-link-in-three-stages)); there is no silicon, antenna or board.
 
@@ -17,7 +18,7 @@ The link has been simulated from the RTL of two chips down to the extracted layo
 | Tuning | Practical, and needed. The ring's frequency differs 2.4 : 1 between the fast and the slow corner, so each chip measures its own oscillator against its own clock and corrects it. One step is 1.1 % at 13.56 MHz. |
 | Receive, logic | Practical. A counter over a window tells a carrier of the right frequency from noise and from other transmitters. |
 | Receive, sensitivity | The limit. A digital input pad is a comparator with a fixed threshold, not a radio front end: the antenna voltage has to swing across that threshold. |
-| Fit in the 8x4 tile | Yes, at 50 MHz, on the core without the FIX engine. With that engine the tile was too full and closed only at 45.45 MHz. |
+| Fit in the 8x4 tile | Yes. 4.8 closed at 50 MHz in one run, by 0.69 ns; 4.9 is constrained to 45.45 MHz at the slowest corner which leaves margin for that. |
 | Range | Simulated, not measured: about 6 cm with a fixed bias divider, 9 cm with a trimmed one, for two tuned 25 mm loops and passive parts only; nothing at 20 cm. More needs a comparator or a transistor ahead of the input pin. |
 
 What is established here, all by simulation: the logic at three levels, the ring and the pads as transistors, and data
@@ -40,10 +41,12 @@ summed round the loop from the post-layout SDF (`tools/timing/ro_freq.jl`):
 | typical, 1.20 V, 25 C | 48.0 MHz | 4.66 MHz | 166 | 69 |
 | slow, 1.08 V, 125 C | 30.1 MHz | 2.92 MHz | 95 | 33 |
 
-These are the figures of the 4.8 layout. The first radio build had longer wires in the ring and ran 7 % slower at
+These are the figures of the 4.8 layout; the 4.9 layout is placed anew, so each chip's TUNE will differ a little (the host
+measures it). The first radio build had longer wires in the ring and ran 7 % slower at
 TUNE 62; the behavioural models (`src/pw_ro.v`, `jx/pw_sim.jl`) keep its constants, 12.9 + 0.394 TUNE. Every corner
 reaches 6.9 to 30 MHz. One step of TUNE is 1.1 % at 13.56 MHz. The resizer is told not to touch the ring
-(`RSZ_DONT_TOUCH_RX`), so one of its nets has a slow edge (0.43 ns against the 0.30 ns limit, typical corner); that
+(`RSZ_DONT_TOUCH_RX`; from 4.9 on ordinary buffers stand in front of its control inputs, so that the long wires to them can
+be repaired), so one of its nets has a slow edge (0.43 ns against the 0.30 ns limit, typical corner); that
 adds to the delay and is in the numbers above.
 
 TUNE may only change while the ring is stopped, and the ring must stay stopped longer than its loop delay, or a
@@ -80,7 +83,7 @@ than 4.7. What that does to place and route is in Results.
 | 4 | BAND | [12:0] LO, [28:16] HI |
 | 5 | STAT | [12:0] CNT of the last window, [16] carrier, [17] carrier seen since the last write to STAT, [18] oscillator running, [19] key. Read only; any write clears [17] |
 
-All reset to 0: the oscillator is off, the pads and virtual pins are as in 4.7. VERSION (`0x487`) reads `0x00040800`.
+All reset to 0: the oscillator is off, the pads and virtual pins are as in 4.7. VERSION (`0x487`) reads `0x00040900`.
 
 ## Using it
 
@@ -140,6 +143,9 @@ Not built. What the design assumes:
 | Mixed signal, transistors, extracted layout | the link between two chips, next section | "BANSHEE" received |
 
 ## The link in three stages
+
+All of this was run on version 4.8 and its layout. Version 4.9 has the same radio logic and a new placement; the third stage
+has not been repeated on it.
 
 The order is that of an analogue design: settle the protocol with behavioural models, replace the models by transistors,
 then add the layout. The message is `BANSHEE`, seven UART bytes at 115200 baud on a 13.6 MHz carrier. Chip A's ring is
@@ -220,14 +226,16 @@ be that much off, against 20 ns between samples.
 
 ## Results of hardening
 
-LibreLane 3.1.0rc1, the Tiny Tapeout flow, run locally. The first row is the design in this repository; the others are
+LibreLane 3.1.0rc1, the Tiny Tapeout flow, run locally. The first three rows are without the FIX engine; the others are
 the history on the core that still had the FIX engine, and explain why that engine and the radio did not fit together. The only setting varied is the hold margin of the
 timing repair after global routing (`GRT_RESIZER_HOLD_SLACK_MARGIN`). Worst slack after routing, with the number of
 violating endpoints:
 
 | Build | Margin | Hold, fast corner | Setup, slow corner | Routing DRC | LVS, antenna |
 |---|---|---|---|---|---|
-| **4.8 as it is now: radio, no FIX engine, 20 ns** | 0.15 ns | **+0.089 ns** | **+0.69 ns** | 0 | pass: flow complete, precheck passes |
+| **4.9: this repository, 22 ns clock** | 0.30 ns | **+0.20 ns** | **+3.08 ns** | 0 | pass: flow complete, precheck passes |
+| 4.9, 20 ns | 0.15 ns | +0.042 ns | -0.73 ns | 0 | fails setup at the slow corner |
+| 4.8, radio, no FIX engine, 20 ns | 0.15 ns | **+0.089 ns** | **+0.69 ns** | 0 | pass: flow complete, precheck passes |
 | 4.7 (`421f10f`) | 0.05 ns | -0.041 ns (3) | +2.13 ns | 0 | pass |
 | 4.7 | 0.15 ns | +0.133 ns | +2.00 ns | 0 | pass |
 | 4.8, radio | 0.05 ns | -0.182 ns (20) | -0.95 ns (40) | 0 | pass |
@@ -253,8 +261,8 @@ the radio: it is in the learned protocol engine, with nine hold-delay cells on i
 estimate still had room. The ring itself came through as drawn (289 cells, LVS clean, not buffered or resized).
 
 At 22 ns the timing-driven placement had room again and the flow completed. Removing the FIX engine (18 % of the cell
-area) gave the same room at 20 ns: the radio costs 1.7 ns of the slow-corner setup slack (+2.37 ns without it, +0.69 ns
-with it) and the clock stays at 50 MHz.
+area) gave 4.8 the same room at 20 ns in one run (+0.69 ns, against +2.37 ns without the radio). 4.9, placed anew, missed 20 ns by
+0.73 ns, so the constraint went back to 22 ns.
 
 ## The ring as transistors, and self-heating
 

@@ -55,7 +55,7 @@ been measured on hardware.
 - **Built-in self-test and repair**: March C- memory BIST with a bad-block map, SRAM quarter remapping (QMAP), a
   go/no-go logic-BIST signature (32-bit MISR), and FENCE to hold an SM stopped
 - **Power management**: SRAM enable driven per access (0 % duty with all SMs stopped); integrated clock gates on
-  every register group that has an enable (100 gates, 1,591 of 4,233 flip-flops in the 4.8 layout)
+  every register group that has an enable (106 gates, 1,597 of 4,233 flip-flops in the 4.9 layout)
 - **Host SPI port** (mode 0, SCK up to f<sub>clk</sub>/16): 16-bit word address, 32-bit data, read and write with
   or without address auto-increment; programs and configuration are loaded at run time
 - **Protocol compiler and tools**: JSON or Markdown-table interface description to chip image; assembler; Python
@@ -104,8 +104,8 @@ to Verilog by JuliaXLS. The same function is the cycle-accurate golden model use
 | Embedded memory | 1 x `RM_IHPSG13_1P_1024x32` single-port SRAM, 4 KB (1024 x 32) |
 | Package | QFN-64, 9 x 9 mm, 0.5 mm pitch, 4.7 x 4.7 mm exposed pad (substrate / ground) [R1, R2]. Delivered on the TT IHP QFN breakout PCB, which plugs into the TT ETR demo board (RP2350) [R2] |
 | Supplies | 1.2 V core, 3.3 V I/O [R3, R5]. The 8x4 competition tiles receive only the 1.2 V supply [R4] |
-| Clock | 50 MHz maximum (20 ns period), see Section 5.6 |
-| Register ID / version | `0x4A585057` ("JXPW") / `0x00040800` |
+| Clock | 45.45 MHz (22 ns) guaranteed at the slowest corner; 50 MHz at typical conditions, see Section 5.6 |
+| Register ID / version | `0x4A585057` ("JXPW") / `0x00040900` |
 
 <a id="sec-rev"></a>
 
@@ -116,6 +116,7 @@ to Verilog by JuliaXLS. The same function is the cycle-accurate golden model use
 | 1.0 | 2026-12 | Initial release. Covered core version `0x00040600` (4.6). |
 | 1.1 | 2026-12 | Core version `0x00040700` (4.7). Against 4.6: the XCHG instruction (an OUT that also shifts the pins in, in the same step); the RX FIFO level in the RX read word; a reset synchroniser in `src/project.v` (`rst_n` is asserted asynchronously and released on a clock edge); the lane receiver's done and CRC-good flags are set one clock after the frame end; the FIX engine is removed and its registers `0x496`-`0x49F` are reserved. All programs and compiler images written for 4.6 run unchanged on 4.7 (the whole test set passes on it). |
 | 1.2 | 2026-12 | Core version `0x00040800` (4.8): radio mode, an on/off-keyed carrier from an on-chip ring oscillator and a carrier detector (`docs/RADIO.md`), registers `0x4C0`-`0x4C5`. Build figures of the 4.8 layout |
+| 1.3 | 2026-12 | Core version `0x00040900` (4.9): four defects of 4.8 fixed (RX FIFO read while empty, writes to unmapped addresses, lane overflow flag, ISR on restart; `docs/VERIFICATION.md` section 6). Build figures of the 4.9 layout |
 
 ---
 
@@ -222,7 +223,7 @@ Not specified. Absolute maximum ratings, ESD ratings and 5 V tolerance of the IH
 | Core supply V<sub>DD,core</sub> | 1.08 | 1.20 | 1.32 | V | 1.2 V nominal [R3]; min / max are the sign-off corners (Section 5.4), not a platform rating. AP2112K-1.2 LDO on the breakout [R2] |
 | I/O supply V<sub>DD,IO</sub> | | 3.3 | | V | Pad ring [R3, R5]. The 8x4 competition tiles receive only the 1.2 V supply; 3.3 V is for the pads [R4] |
 | Sign-off temperature range | -40 | 25 | 125 | °C | Fast, typical and slow corners |
-| f<sub>clk</sub>, system clock | | | 50 | MHz | 20 ns period; see Section 5.6. Clock source and tolerance: Section 10.6 |
+| f<sub>clk</sub>, system clock | | 50 | 45.45 at the slow corner | MHz | see Section 5.6. Clock source and tolerance: Section 10.6 |
 | f<sub>clk</sub> for 10BASE-T on the lane | | 40 | | MHz | Half-bit = 2 clocks. Needs 40 MHz within ±100 ppm |
 | f<sub>clk</sub> for USB full-speed framing on the lane | | 48 | | MHz | |
 | f<sub>clk</sub> assumed by the example programs' default dividers | | 50 | | MHz | Protocol rates scale with the clock: compile for the actual clock (the protocol compiler takes `clock_hz`) |
@@ -265,11 +266,11 @@ Notes:
 
 ### 5.4 Sign-off corners and physical verification
 
-| Corner | Supply | Temperature | Setup slack at 20 ns | Hold slack |
+| Corner | Supply | Temperature | Setup slack at 22 ns | Hold slack |
 |---|---|---|---|---|
-| Slow | 1.08 V | 125 °C | +0.69 ns | +0.43 ns |
-| Typical | 1.20 V | 25 °C | +7.64 ns | +0.23 ns |
-| Fast | 1.32 V | -40 °C | +8.36 ns | +0.09 ns |
+| Slow | 1.08 V | 125 °C | +3.08 ns | +0.62 ns |
+| Typical | 1.20 V | 25 °C | +8.54 ns | +0.35 ns |
+| Fast | 1.32 V | -40 °C | +9.34 ns | +0.20 ns |
 
 | Check | Result |
 |---|---|
@@ -280,9 +281,9 @@ Notes:
 | Supplies, shorts and SRAM ports, on the GDS | SRAM supplies on `VPWR` / `VGND`, no supply short, 190 of 190 SRAM ports connected (`tools/layout`) |
 | Simulation of the netlist extracted from the GDS | cocotb gate-level suite, `docs/VERIFICATION.md` section 5.1 |
 | IR drop | **not reported**: the flow's power-grid analysis does not handle the SRAM stripe recipe and gives 12,839 warnings |
-| Static timing | setup and hold met at all three corners; hold closes with 0.09 ns |
+| Static timing | setup and hold met at all three corners; hold closes with 0.20 ns |
 
-All figures are of the version 4.8 build, [`signoff/metrics.json`](signoff/metrics.json). No silicon exists.
+All figures are of the version 4.9 build, [`signoff/metrics.json`](signoff/metrics.json). No silicon exists.
 
 Flow: LibreLane (Tiny Tapeout `tt-gds-action` for ihp-sg13cmos5l). Constraints: `src/protoweave.sdc`, 0.25 ns setup
 uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing derate.
@@ -298,15 +299,18 @@ uncertainty, 0.05 ns hold uncertainty, 0.15 ns clock transition, ±5 % timing de
 
 ### 5.6 Switching characteristics
 
-Timing is met at 20 ns (50 MHz) in post-route static timing analysis at all three corners: setup slack +0.69 ns
-(slow), hold slack +0.09 ns (fast), 0 routing violations (LibreLane 3.1.0rc1, version 4.8; Section 5.4).
+Timing is met at 22 ns (45.45 MHz) in post-route static timing analysis at all three corners: setup slack +3.08 ns
+(slow), hold slack +0.20 ns (fast), 0 routing violations (LibreLane 3.1.0rc1, version 4.9; Section 5.4). At 20 ns (50 MHz)
+the typical corner has +6.54 ns and the fast corner +7.34 ns of setup slack; the slow corner of this
+build has about +1.1 ns, but only 45.45 MHz is promised there: another build may have less.
 
 | Parameter | Corner | Min | Typ | Max | Unit |
 |---|---|---|---|---|---|
-| **Clock frequency** f<sub>clk</sub> | Slow (1.08 V, 125 °C) | | | 50 | MHz |
+| **Clock frequency** f<sub>clk</sub> | Slow (1.08 V, 125 °C) | | | 45.45 | MHz |
 | | Typical (1.20 V, 25 °C) | | | 50 | MHz |
 | | Fast (1.32 V, -40 °C) | | | 50 | MHz |
-| Clock period t<sub>clk</sub> | all | 20 | | | ns |
+| Clock period t<sub>clk</sub> | slow corner | 22 | | | ns |
+| | typical and fast corners | 20 | | | ns |
 
 The platform clock is generated by the demo board's RP2350; Tiny Tapeout has measured it at 60 MHz, +92 ppm on one
 board [R9, R10]. So the limit on f<sub>clk</sub> is the core's f<sub>clk</sub> max of the timing analysis above, not the board.
@@ -327,7 +331,7 @@ board [R9, R10]. So the limit on f<sub>clk</sub> is the core's f<sub>clk</sub> m
 | Instruction duration | 1 tick + `delay` (0-31) ticks | A stalled instruction counts its delay only after it completes |
 | Host access latency to an SM register, FIFO or IMEM | ≤ 4 clocks | Applied when the target SM comes round |
 | Input synchroniser latency | 2 clocks | All `ui_in`, `uio_in` |
-| Fast lane unit period | 1 to 256 clocks | A Manchester half-bit, otherwise a bit |
+| Fast lane unit period | 1 to 256 clocks | A Manchester half-bit, otherwise a bit. Manchester reception: up to 127 |
 | Fast lane receive sampling | 2 samples per clock | Rising and falling edge (80 M samples/s at 40 MHz) |
 | SRAM access time | 7.7 ns | Slow corner; registered, not in the execute path |
 | Multiply-accumulate throughput | 24 clocks per word | Measured in simulation; 512 words take about 12 k clocks |
@@ -351,10 +355,10 @@ The constraints in `src/protoweave.sdc` describe the I/O path of the Tiny Tapeou
 
 | Parameter | Conditions | Value |
 |---|---|---|
-| Total power | Typical corner (1.20 V, 25 °C), f<sub>clk</sub> = 50 MHz, default activity, as the flow reports it | 14.7 mW |
-| Internal power | same | 12.0 mW |
-| Switching power | same | 2.7 mW |
-| Leakage power | same | 37 µW |
+| Total power | Typical corner (1.20 V, 25 °C), f<sub>clk</sub> = 45.45 MHz, default activity, as the flow reports it | 15.0 mW |
+| Internal power | same | 12.5 mW |
+| Switching power | same | 2.5 mW |
+| Leakage power | same | 35 µW |
 | Radio transmitting into a loop (`docs/RADIO.md`) | I/O supply 3.3 V, two 30 mA pads, 100 ohm in series, SPICE | 52 mW more, about 24 mW of it on the die |
 
 **SRAM enable duty** (fraction of clocks with the SRAM enabled, golden model, `jx/men_duty.jl`):
@@ -367,7 +371,7 @@ The constraints in `src/protoweave.sdc` describe the I/O path of the Tiny Tapeou
 | One SPI controller at 1.5 MHz (its maximum at 50 MHz), sending continuously | 12.0 % |
 
 **Clock gating** (synthesis sweep of the 4.6 RTL, which had 4,809 flip-flops with the FIX engine; IHP typical
-library. The 4.8 layout has 100 clock gates on 1,591 of 4,233 flip-flops):
+library. The 4.9 layout has 106 clock gates on 1,597 of 4,233 flip-flops):
 
 | Minimum group width | Clock gates | Flip-flops gated | Cell area (µm²) |
 |---|---|---|---|
@@ -514,7 +518,7 @@ before FSTAT polling.
 |---|---|
 | Buffers | Any quarter whose SM is stopped is a 256-word (1 KB) buffer; a frame may run into the next stopped quarter. Host accesses buffers through the IMEM addresses |
 | Line codes | NRZ; NRZI (a 0 toggles the line); Manchester (802.3: a 1 is low then high). Optional inversion |
-| Unit period | 1-256 clocks |
+| Unit period | 1-256 clocks (Manchester reception: up to 127) |
 | Bit stuffing | after six 1s (USB) |
 | CRC | reflected, any polynomial up to 32 bits; generated on TX, residue-checked on RX; leading bytes can be excluded. Reset: Ethernet CRC-32 |
 | Receive clocking | Manchester: first-order clock recovery, each accepted mid-bit edge moves the prediction by half its error. NRZ / NRZI: bit phase restarts at each edge, programmable sample point |
@@ -777,7 +781,7 @@ Access types: R/W = read and write; RO = read only; WO = write only; W/R = write
 | `0x485` | ID | RO | `0x4A585057` | 31:0 | "JXPW" |
 | `0x486` | SMEN | W/R | `0x0` | 3:0 | Write: enable mask (start SMs together). Read: current enables |
 | | | WO | | 11:8 | Divider phase reset for the selected SMs |
-| `0x487` | VERSION | RO | `0x00040800` | 31:0 | Core version 4.8 (4.7: `0x00040700`, 4.6: `0x00040600`) |
+| `0x487` | VERSION | RO | `0x00040900` | 31:0 | Core version 4.9 (4.8: `0x00040800`, 4.7: `0x00040700`, 4.6: `0x00040600`) |
 
 ### 8.3 Fast serial lane registers (`0x488`-`0x492`)
 
@@ -1065,7 +1069,7 @@ clock must be 40 MHz within ±100 ppm: a dedicated oscillator on the clock pin i
 |---|---|
 | Program | `programs/usb_ls_dev.pws`, 1 SM, 251 instructions |
 | Pins | D+ = uio0, D- = uio1; external 1.5 kΩ pull-up on D- to 3.3 V, series resistors |
-| Clock | 48 MHz (`clkdiv 1`, 8 ticks per bit). Within the signed-off f<sub>clk</sub> max of 50 MHz |
+| Clock | 48 MHz (`clkdiv 1`, 8 ticks per bit). Within f<sub>clk</sub> max at the typical and fast corners, not at the slow one (45.45 MHz) |
 | On the SM | SYNC, NRZI, bit (un)stuffing, EOP, CRC16 check and generation, ACK for good DATA, DATA / NAK reply to IN |
 | Not on the chip | address and endpoint check, enumeration (bit and link level only; `docs/USER_GUIDE.md`) |
 | Turnaround | about 2.9 bit times for an IN reply (USB: 2 to 7.5) |
@@ -1144,7 +1148,7 @@ bitloop:
 | Open drain (I2C) | Set ODMASK; add pull-ups on `uio[0]` (SDA) and `uio[1]` (SCL), or use the RP2350 pull-ups |
 | Program size | 256 instructions per SM |
 | Repair state | QMAP and FENCE are lost at power-down: repeat self-test or restore them at every power-up |
-| Clock source | On the Tiny Tapeout demo board the project clock is generated by the RP2350 from its 12 MHz crystal through a PLL (Section 5.6). The chip is timed for a 20 ns period (50 MHz). Protocol rates scale with the clock, so the host must give the tools the actual clock (`clock_hz` in a compiler specification) |
+| Clock source | On the Tiny Tapeout demo board the project clock is generated by the RP2350 from its 12 MHz crystal through a PLL (Section 5.6). The chip is timed for a 22 ns period (45.45 MHz) at the slow corner; 50 MHz holds at typical conditions. Protocol rates scale with the clock, so the host must give the tools the actual clock (`clock_hz` in a compiler specification) |
 | Clock tolerance | Protocols with tight tolerance need the stated clock within tolerance: USB full-speed framing needs 48 MHz, 10BASE-T needs 40 MHz within ±100 ppm. A dedicated oscillator on the clock pin is advised for these |
 | Reset | Flip-flops do not start at a known value: assert `rst_n` after power-up |
 | Deselection | When the project is deselected on the demo board it is powered down and loses all state. Reload programs and registers after reselection |
@@ -1182,13 +1186,13 @@ Pmod.
 | Tiles | 8x4 Tiny Tapeout tiles |
 | Process | IHP SG13CMOS5L |
 | Routing layers | Metal1-Metal4 (signal); power on Metal4 / TopMetal1 |
-| Instances | 91,660: 33,215 standard cells (4,233 flip-flops, 289 cells of the ring oscillator), 58,444 fill and decap cells, 1 macro |
+| Instances | 91,731: 36,682 standard cells (4,233 flip-flops, 289 cells of the ring oscillator), 55,048 fill and decap cells, 1 macro |
 | SRAM macros | 1 (`RM_IHPSG13_1P_1024x32`, 140,183 µm², 4 KB = 1024 x 32), lower-left of the die |
-| Standard-cell area, utilisation | 542,264 µm², 50.8 % |
-| Routed wire length | 2.14 m |
-| Vias | 240,536 |
+| Standard-cell area, utilisation | 591,995 µm², 55.4 % |
+| Routed wire length | 2.27 m |
+| Vias | 259,647 |
 | I/Os | 45 |
-| Clock gates | 100 integrated clock gates, on 1,591 of the 4,233 flip-flops |
+| Clock gates | 106 integrated clock gates, on 1,597 of the 4,233 flip-flops |
 
 ---
 
@@ -1198,9 +1202,9 @@ Pmod.
 
 | Layer | Method | Result |
 |---|---|---|
-| Golden model | eleven suites in `jx/`: the cycle-accurate Julia model against peer models of each protocol (written from the specifications, by the same AI assistant as the design), all host accesses through the bit-level SPI pins | 2,914 checks pass (`docs/VERIFICATION.md`) |
+| Golden model | twelve suites in `jx/`: the cycle-accurate Julia model against peer models of each protocol (written from the specifications, by the same AI assistant as the design), all host accesses through the bit-level SPI pins | 3,044 checks pass (`docs/VERIFICATION.md`) |
 | SRAM enable check | golden model returns garbage from a disabled SRAM (`PW_MEN_X=1`) | all 176 checks of `jx/test_protocols.jl` pass |
-| Generated Verilog against the model | every golden-model trace replayed on the generated Verilog, all outputs every clock. It checks the compiler, not the intent | 495 traces, 103.9 M clocks, 0 mismatches |
+| Generated Verilog against the model | every golden-model trace replayed on the generated Verilog, all outputs every clock. It checks the compiler, not the intent | 767 traces, 109.2 M clocks, 0 mismatches |
 | cocotb, RTL | `test/test.py`: host interface, UART TX, SPI loopback, I2C, UART 8E1, CRC-32, USB LS, 10BASE-T link pulses, lane Ethernet loopback, radio | 10 / 10 pass (see `docs/VERIFICATION.md`) |
 | cocotb, gate level | same benches on the place-and-route netlist, and on the netlist extracted from the GDS, with the sg13cmos5l cell models and the SRAM model | 9 / 9 pass on both |
 | Formal | temporal properties of six control blocks (`formal/props`, JuliaXLS `@properties`); Lean 4 proofs of UART, SPI and I2C program properties on the ISA semantics; SymbiYosys proofs of RTL invariants P1-P6 | 248 properties hold, 26 refuted as expected; Lean proofs complete; SymbiYosys not repeated on 4.7; RTL-to-gate equivalence is not closed (`docs/FORMAL.md`) |

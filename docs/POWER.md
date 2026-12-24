@@ -61,7 +61,7 @@ Yosys turns those into enables. Those registers are:
 - the pin registers.
 
 **Sweep over the minimum group width** (synthesis of the 4.6 RTL, which had 4,809 flip-flops with the FIX engine;
-IHP typical library. The 4.8 layout has 100 clock gates on 1,591 of 4,233 flip-flops):
+IHP typical library. The 4.9 layout has 106 clock gates on 1,597 of 4,233 flip-flops):
 
 | Minimum width | Clock gates | Flip-flops gated | Cell area (µm²) |
 |---|---|---|---|

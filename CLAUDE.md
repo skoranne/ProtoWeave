@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-ProtoWeave is a Tiny Tapeout chip (IHP SG13CMOS5L, 8x4 tiles, top module `tt_um_jxls_protoweave`, 50 MHz): a
+ProtoWeave is a Tiny Tapeout chip (IHP SG13CMOS5L, 8x4 tiles, top module `tt_um_jxls_protoweave`, 50 MHz typical, 22 ns at the slow corner): a
 reprogrammable protocol engine, entered in the Jane Street Protocol Emulator ASIC competition. The whole core is one
 pure Julia function, `pw_step(s::Top, i::TopIn) -> (Top, TopOut)` in `jx/pw_core.jl`. JuliaXLS compiles it to
 `src/pw_core.v`; the same function, run in Julia, is the cycle-accurate golden model for every test.
@@ -141,7 +141,7 @@ independently from the protocol specifications and are pushed onto `sim.peers` t
 and a row in `docs/PROTOCOLS.md`. Changes to `jx/pw_core.jl` mean regenerating the RTL, replaying all traces, and
 re-running the TT CI for timing.
 
-**Version.** The core is 4.8 (`PW_VERSION = 0x00040800`): 4.7 plus the radio mode. Against 4.6, 4.7 adds the XCHG instruction (an OUT that also
+**Version.** The core is 4.9 (`PW_VERSION = 0x00040900`): 4.7 plus the radio mode (4.8) and four fixes (`docs/VERIFICATION.md` section 6). Against 4.6, 4.7 adds the XCHG instruction (an OUT that also
 shifts the pins in, in the same step) and the RX FIFO level in the RX read word, has the reset synchroniser in
 `src/project.v`, sets the lane receiver's done / CRC-good flags one clock after the frame end, and has no FIX
 engine. Programs and compiler images written for 4.6 run unchanged on 4.7.

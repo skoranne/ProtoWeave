@@ -35,7 +35,8 @@ See `docs/ARCHITECTURE.md` and `docs/ISA.md` in the repository for the full regi
 
 1. Select the project, hold rst_n low, start the project clock, then release reset. Reset is required: the
    flip-flops do not start at a known value. The clock comes from the demo board's RP2350 (a PLL on its 12 MHz crystal). The chip
-   is timed for 50 MHz (20 ns) and the example programs assume 50 MHz; protocol rates scale with the clock, so at
+   is timed for 45.45 MHz (22 ns) at its slowest corner, and 50 MHz holds at room temperature and 1.2 V in the timing
+   analysis; the example programs assume 50 MHz; protocol rates scale with the clock, so at
    another frequency recompile with the actual clock (`.clkdiv`, or `clock_hz` in a protocol-compiler spec).
 2. Read the ID register: SPI frame `0B 04 85 00` followed by 4 dummy bytes returns `4A 58 50 57` ("JXPW").
 3. Assemble a program, e.g. `python3 tools/pwasm.py programs/uart_tx.pws -o uart.json`. Load it with

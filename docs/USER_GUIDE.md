@@ -1569,7 +1569,7 @@ chosen from what this part ran into:
 | change | where | why |
 |---|---|---|
 | `xchg dst, n`: an `out` that also shifts n bits in from the pins, in the same step ([ISA](ISA.md#xchg-version-47)) | one flag bit of `out`, no new registers | JTAG and SPI move a bit each way per clock. With `out` and `in` as separate steps a bit is three instructions; with `xchg` it is two, and the input is sampled at the end of the bit, where the target's output has had a whole period |
-| The RX read word carries the FIFO level in bits [18:16] | host read multiplexer | meant for draining a FIFO without asking for the level. In 4.8 that can lose a word that arrives while an empty FIFO is read ([known defects](VERIFICATION.md#6-known-defects-of-version-48)), so ask for the level first |
+| The RX read word carries the FIFO level in bits [18:16] | host read multiplexer | a host can drain the FIFO in one streaming transfer and stop at level 0. In 4.7 and 4.8 that could lose a word that arrived while the empty FIFO was read ([fixed in 4.9](VERIFICATION.md#6-defects-of-version-48-fixed-in-49)) |
 | Reset synchroniser | `src/project.v`, two flip-flops | `rst_n` comes from the board, not from the clock. It is asserted asynchronously and released on a clock edge through two flip-flops, so every register leaves reset in the same clock |
 | The lane receiver's done and CRC-good flags are set one clock after the frame end | fast lane, one flip-flop | the CRC check uses the registered CRC |
 | The FIX engine is removed | registers `0x496`-`0x49F` are reserved: they read 0 and ignore writes | fixed-function logic for one message format; `tools/pwcop.py` no longer has FIX helpers |

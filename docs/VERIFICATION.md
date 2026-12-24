@@ -1,7 +1,7 @@
 # ProtoWeave verification
 
-**No silicon exists.** Everything on this page is simulation, proof or a tool report on version 4.8 (the core with the radio mode and
-without the FIX engine, 20 ns clock). The numbers were produced by the commands shown next to them.
+**No silicon exists.** Everything on this page is simulation, proof or a tool report on version 4.9 (the core with the radio mode and
+without the FIX engine, 22 ns clock at the slowest corner). The numbers were produced by the commands shown next to them.
 
 | layer | checked against | how far the reference is independent |
 |---|---|---|
@@ -11,7 +11,7 @@ without the FIX engine, 20 ns clock). The numbers were produced by the commands 
 | 4. top level, RTL and gates | Python peers in cocotb, with IHP's SRAM model | separate code, same author as above; 9 tests |
 | 5. layout | the netlist (LVS), the timing constraints (STA), the layout rules (precheck), and the GDS on its own (section 5) | tools of other authors |
 
-Known defects are in section 6, and what is **not** verified in section 7.
+The defects that 4.9 fixes are in section 6, and what is **not** verified in section 7.
 
 ## 1. Golden model (Julia): `jx/test_protocols.jl`
 
@@ -72,7 +72,8 @@ All suites (`julia --project=. jx/<file>`; the `model` CI job runs them):
 | `test_soup.jl` | SoupBinTCP framing, both heartbeats, the silence watchdog | 34 |
 | `test_time.jl` | IRIG-B generator and receiver, heartbeat and watchdog | 565 |
 | `test_radio.jl` | radio mode: oscillator, tuning, carrier, detector, two chips over a modelled air | 63 |
-| | | **2,914, all pass** |
+| `test_v49.jl` | the four defects of 4.8 (section 6), directed tests of instructions and registers, the compiler's input checks | 130 |
+| | | **3,044, all pass** |
 
 `jx/test_matrix.jl` (UART, SPI, I2C and concurrency settings, 137 of 146 pass, 9 refused by the compiler as beyond
 the state machine's rate) writes the tables of [PROTOCOLS.md](PROTOCOLS.md).
@@ -110,11 +111,12 @@ SystemVerilog assertions, and `check` decides them with an explicit-state engine
 Six control blocks have such properties: the FIFO, state-machine execution, the host SPI target, the pending host
 accesses, the SRAM port and the memory BIST.
 
-Result of `julia --project=<JuliaXLS> formal/props/run_all.jl` on this version: **248 properties hold, 26 are
+Result of `julia --project=<JuliaXLS> formal/props/run_all.jl` on this version, with the engine: **248 properties hold, 26 are
 refuted, all 274 as the run expects**. The 26 are properties that must fail when their assumption is dropped (a FIFO
 without its callers' guards, a blocked instruction without a serving host) and two wrong properties of the SRAM
-port that are kept as findings. Lean checked 141 of the verdicts; the others are on models too large for the Lean
-export (engine only) or skipped by the run's limits. What each block's model is compared with, and the defects
+port that are kept as findings. Lean checked 141 of the verdicts when the same models were run
+on 4.7; it was not repeated on 4.9, and the others are on models too large for the Lean export or were skipped by the run's
+limits. What each block's model is compared with, and the defects
 the properties found, are in [formal/props/README.md](../formal/props/README.md).
 
 The other formal work ([FORMAL.md](FORMAL.md)): Lean proofs about three programs on a mirrored instruction-set
@@ -128,7 +130,7 @@ Every golden-model test run records each clock's full input vector (pads, the fa
 data) and full output vector (pads, SRAM address, write enable, write data). A vector test bench replays each trace
 on the generated `src/pw_core.v` in Icarus Verilog and compares every output bit on every clock.
 
-Result on the 4.8 RTL of this commit (`julia --project=<JuliaXLS> jx/trace_equiv.jl <dir>`, then `<dir>/run.sh`;
+Result on the 4.9 RTL of this commit (`julia --project=<JuliaXLS> jx/trace_equiv.jl <dir>`, then `<dir>/run.sh`;
 `PW_TESTS=jx/<suite>` chooses the suite):
 
 | traces of | traces | clocks | mismatches | left out as too long |
@@ -136,7 +138,7 @@ Result on the 4.8 RTL of this commit (`julia --project=<JuliaXLS> jx/trace_equiv
 | `test_protocols.jl` | 58 | 20,349,180 | 0 | 2 |
 | `test_v47.jl` | 63 | 2,322,496 | 0 | 0 |
 | `test_radio.jl` | 18 | 4,316,156 | 0 | 0 |
-| `test_compiler.jl` | 32 | 1,988,532 | 0 | 0 |
+| `test_compiler.jl` | 32 | 2,078,388 | 0 | 0 |
 | `test_serial2.jl` | 28 | 12,409,948 | 0 | 0 |
 | `test_finance.jl` | 18 | 5,252,301 | 0 | 0 |
 | `test_targets.jl` | 166 | 11,650,760 | 0 | 0 |
@@ -144,7 +146,8 @@ Result on the 4.8 RTL of this commit (`julia --project=<JuliaXLS> jx/trace_equiv
 | `test_fix.jl` | 5 | 3,260,885 | 0 | 0 |
 | `test_soup.jl` | 7 | 4,300,967 | 0 | 0 |
 | `test_time.jl` | 11 | 5,903,460 | 0 | 0 |
-| **all eleven suites** | **495** | **103,907,145** | **0** | 3 |
+| `test_v49.jl` | 272 | 5,173,892 | 0 | 0 |
+| **all twelve suites** | **767** | **109,170,893** | **0** | 3 |
 
 The three runs left out are longer than 4 M clocks (`PW_RECORD_MAX`) and have no replay.
 
@@ -187,7 +190,8 @@ The Tiny Tapeout test bench (`tb.v` and IHP's behavioural model of the SRAM macr
 | `I2cMemory` | controller | 400 kHz: write 4 bytes, read back 3 with repeated START, NACK from an absent address |
 | `I2cMaster` | target | 400 kHz: write, read, silence at another address |
 
-Their first run found the first defect of section 6. No such model was used for the other protocols.
+Their first run, on 4.8, found the first defect of section 6. The tests now read the FIFO in just the way that lost words
+then. No such model was used for the other protocols.
 
 Not run at the top level or at gate level: the coprocessor, the learned engine, the BIST, the protocol compiler's
 images. They have the model suites and the trace replay only.
@@ -195,34 +199,43 @@ images. They have the model suites and the trace replay only.
 ## 5. Physical sign-off
 
 Flow: Tiny Tapeout's `tt_tool.py`, LibreLane 3.1.0rc1 in its official image (OpenROAD, Magic, Netgen, KLayout),
-PDK IHP SG13CMOS5L, 8x4 tiles. Constraints: [`src/protoweave.sdc`](../src/protoweave.sdc), 20 ns clock (50 MHz),
+PDK IHP SG13CMOS5L, 8x4 tiles. Constraints: [`src/protoweave.sdc`](../src/protoweave.sdc), 22 ns clock (45.45 MHz),
 0.25 ns setup and 0.05 ns hold uncertainty, 5 % derate. The figures below are in
 [`signoff/metrics.json`](signoff/metrics.json) and [`signoff/sta_summary.rpt`](signoff/sta_summary.rpt), the flow's
-own files of this build. The flow is deterministic across hosts: on the previous 4.7 build an aarch64 and an x86_64
-host gave the same slacks to 0.1 ps. This build ran on the x86_64 host; GitHub's `gds` workflow passes on the same
-sources.
+own files of this build. The figures are of one run. The flow is not fully repeatable: 4.8 built on one day and stopped on
+another with the same design sources, when the resizer met a long wire into a protected cell of the ring oscillator
+(`RSZ-3006`). In 4.9 ordinary buffers (`osc.iso*` in `src/pw_ro.v`) stand between such wires and the ring.
 
 | check | result |
 |---|---|
-| setup, slow corner (1.08 V, 125 C) | +0.69 ns, 0 violations |
-| setup, typical (1.20 V, 25 C) / fast (1.32 V, -40 C) | +7.64 ns / +8.36 ns |
-| hold, fast corner | **+0.09 ns**, 0 violations |
-| hold, typical / slow | +0.23 ns / +0.43 ns |
+| setup, slow corner (1.08 V, 125 C) | +3.08 ns at 22 ns, 0 violations |
+| setup, typical (1.20 V, 25 C) / fast (1.32 V, -40 C) | +8.54 ns / +9.34 ns |
+| hold, fast corner | **+0.20 ns**, 0 violations |
+| hold, typical / slow | +0.35 ns / +0.62 ns |
 | detailed routing | 0 violations |
 | LVS (Magic extraction, Netgen) | match, 0 errors |
-| antenna | 0 violating nets (160 antenna cells) |
+| antenna | 0 violating nets (164 antenna cells) |
 | Tiny Tapeout precheck (KLayout DRC deck, pins, boundary, cell names) | passed |
-| cells | 33,215 standard cells (4,233 flip-flops, 100 clock gates, 8,270 timing and clock buffers, 289 cells of the ring) and the SRAM macro; 58,444 fill and decap |
-| cell area, utilisation | 542,264 µm², 50.8 % |
-| wire length, vias | 2.14 m, 240,536 |
-| power as the flow reports it (vectorless) | 14.7 mW |
+| cells | 36,682 standard cells (4,233 flip-flops, 106 clock gates, 11,200 timing and clock buffers, 289 cells of the ring) and the SRAM macro; 55,048 fill and decap |
+| cell area, utilisation | 591,995 µm², 55.4 % |
+| wire length, vias | 2.27 m, 259,647 |
+| power as the flow reports it (vectorless) | 15.0 mW |
 
-**The margin is small where it matters.** Hold closes with 0.09 ns at the fast corner, after 2,811 hold buffers
-(2,764 after clock-tree synthesis and 47 after global routing, from the flow's logs);
-the radio mode took setup at the slow corner from +2.37 ns to +0.69 ns. The
+**Clock.** The layout is constrained to 22 ns (45.45 MHz) at the slowest corner (1.08 V, 125 C). The examples and the default
+clock are 50 MHz. Taking the 2 ns off the slacks above, this build also meets 50 MHz: by 6.5 ns at the typical corner and by
+about 1.1 ns at the slowest. Only 45.45 MHz is promised there, because another build of the same design may have less.
+Protocol rates scale with the clock, and every tool takes the actual one.
+
+**Why 22 ns.** At 20 ns the slow-corner result depends on the placement, which differs from run to run: 4.8 gave +0.69 ns, 4.9
+-0.73 ns, and -1.24 ns with a slightly larger hold margin. The longest paths are in the state machines' shared datapath. A build that
+passes only sometimes is not a submission, so the constraint was relaxed.
+
+**Hold is the smallest margin.** It closes with +0.20 ns at the fast corner, after 5,484 hold buffers (4,401 after clock-tree
+synthesis and 1,083 after global routing, from the flow's logs), and does not depend on the clock. The
 cause is about 0.5 ns of clock skew between flip-flops on the clock tree and flip-flops behind a clock gate (every
-group of flip-flops with a common enable has one). A margin of 0.05 ns after global routing left three violations;
-the build uses 0.15 ns. A re-harden with another tool version can move this. Timing is checked with one
+group of flip-flops with a common enable has one). The margin asked of the tool matters:
+with 0.15 ns after both repair steps, builds of 4.9 ended between +0.06 ns and violations at the fast corner; with 0.2 and
+0.25 ns one gave +0.15 ns, and with the 0.25 and 0.3 ns used here this one gave the figure above. A re-harden will move it. Timing is checked with one
 set of wire parasitics (nominal), as Tiny Tapeout's flow does it: there is no RC min / max corner behind these slacks.
 
 **Checks that are off, downgraded or noisy**, with the flow's own counts:
@@ -232,8 +245,8 @@ set of wire parasitics (nominal), as Tiny Tapeout's flow does it: there is no RC
 | OpenROAD PSM power-grid check | 12,839 violations as warnings, among them `Unconnected instance sram0/VDD!`; `ERROR_ON_PDN_VIOLATIONS` off | PSM does not follow the Tiny Tapeout SRAM stripe recipe (TT's own SRAM example fails the same way). The supplies are checked on the GDS instead: section 5.1 |
 | IR-drop report | off (`RUN_IRDROP_REPORT`) | needs the same PSM grid; **no IR-drop number exists for this build** |
 | Magic DRC, KLayout DRC, KLayout XOR in the flow | off: Tiny Tapeout's generated configuration turns them off | the precheck runs the KLayout DRC deck on the final GDS |
-| Magic illegal overlaps | 48, as warnings (Tiny Tapeout's configuration does not make them errors) | not looked into one by one; LVS, the precheck's DRC and the checks of section 5.1 pass |
-| max slew / max capacitance / max fan-out | 1 / 7 / 9 violations | design-rule limits, not timing failures |
+| Magic illegal overlaps | 46, as warnings (Tiny Tapeout's configuration does not make them errors) | not looked into one by one; LVS, the precheck's DRC and the checks of section 5.1 pass |
+| max slew / max capacitance / max fan-out | 18 / 6 / 12 violations | design-rule limits, not timing failures |
 | lint | 1 warning | |
 | yosys equivalence step (`RUN_EQY`) | off | section 2 |
 
@@ -249,12 +262,12 @@ inside of the macro included, and check what usually goes wrong with a macro:
 | top-level `VPWR` / `VGND` | one net each |
 | SRAM supplies | `VDD!` and `VDDARRAY!` on `VPWR`, `VSS!` on `VGND` |
 | labelled supply nets of any cell that do not reach `VPWR` / `VGND` | 0 |
-| placed cells with supply on `VPWR` and ground on `VGND` | 91,660 of 91,660 |
+| placed cells with supply on `VPWR` and ground on `VGND` | 91,731 of 91,731 |
 | SRAM signal ports found in the layout / reaching no other cell | 190 / 0 |
-| cells found in the GDS | 33,216: 4,233 flip-flops, 100 clock gates, 1 SRAM, as in the flow's report |
+| cells found in the GDS | 36,683: 4,233 flip-flops, 106 clock gates, 1 SRAM, as in the flow's report |
 | pins that are no port of the cell model, open inputs, nets with two drivers, nets without a driver | 0, 0, 0, 0 |
 | cocotb gate-level suite on the netlist extracted from the GDS | 9 / 9, `test_radio` skipped |
-| net cross-check of the DEF and the cell layouts (MAGPARSER `db_netxcheck`): 32,876 nets, 5.37 M shapes | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
+| net cross-check of the DEF and the cell layouts (MAGPARSER `db_netxcheck`): 36,338 nets, 5.50 M shapes | 0 shorts, 0 opens, 0 pin conflicts, 0 unconnected pins |
 
 The checks can fail: a Metal4 bar across the power stripes, the removal of the power shapes over the macro and the
 deletion of one routing via are each reported.
@@ -263,19 +276,20 @@ Limits: no devices are extracted, so the inside of each cell and of the macro is
 the macro is not checked; the simulation is functional, without delays (the extracted parasitics are in the static
 timing analysis); no SDF-annotated simulation has been run.
 
-## 6. Known defects of version 4.8
+## 6. Defects of version 4.8, fixed in 4.9
 
-Found by the review and the third-party models of section 4 after this version was built. They are in the RTL and in the
-layout described here.
+Found by the review and the third-party models of section 4. `jx/test_v49.jl` has a test for each that fails on 4.8.
 
-| defect | effect | until it is fixed |
+| defect of 4.8 | effect | 4.9 |
 |---|---|---|
-| Reading an SM's RX FIFO while it is empty can lose a word: the read reports level 0 and still pops, so a word that arrives during the read is dropped (43 of 301 arrival times in a sweep) | data loss for a host that polls the FIFO without asking for the level | read FSTAT first and never more words than it reports (0 of 301 lost). `pwhost.py` does that |
-| A host write to an unmapped address (0x440-0x47F, 0x4D0 and up) stays pending and blocks reads of SM registers until the next SM or program write | stale read data | do not write there |
-| The lane's overflow flag is missed for a frame 1 to 7 bytes longer than its buffer when the next quarter's machine runs | a truncated frame looks complete | compare the bit count in LSTAT with the buffer size |
-| Restarting a machine clears its shift counters but not ISR | the first MSB-first word after a restart can carry old upper bits | mask the word to its width |
+| Reading an SM's RX FIFO while it was empty could lose a word: the read reported level 0 and still popped, so a word that arrived during the read was dropped (43 of 301 arrival times in a sweep) | data loss for a host that polls the FIFO without asking for the level | a read that reports level 0 does not pop (0 of 301) |
+| A host write to an unmapped address (0x440-0x47F, 0x4D0 and up) stayed pending and blocked reads of SM registers | stale read data | such a write is ignored |
+| The lane's overflow flag was missed for a frame 1 to 7 bytes longer than its buffer when the next quarter's machine ran | a truncated frame looked complete | the flag is set whether that machine runs or not |
+| Restarting a machine did not clear ISR | the first MSB-first word after a restart could carry old upper bits | ISR is cleared |
 
-The existing suites did not find the first one: their machines push so fast that the FIFO is never read empty.
+The suites of the time did not find the first one: their machines pushed so fast that the FIFO was never read empty. The
+protocol compiler was corrected at the same time: it refuses machine numbers above 3, unknown parameters and lane rates the
+receiver cannot follow, and an image first stops the radio, the lane and the learned engine that an earlier one left running.
 
 ## 7. Not verified
 
@@ -289,9 +303,10 @@ The existing suites did not find the first one: their machines push so fast that
 - **Protocol conformance.** No protocol was run against a certified implementation or a compliance suite; USB,
   CAN and Ethernet are checked against models written for this project.
 - **The learned protocol engine** against a real device: it learned from simulated device models.
-- **Mutation coverage** is low. A first run of 34 deliberate faults in the core: 10 were caught by `test_v47.jl` and
-  `test_protocols.jl`, 4 more by the compiler and finance suites; 20 survived these and the debug and serial suites (host and
-  FIFO guards, FENCE, shift carries, side-set to directions, lane aborts among them). The other suites were not run on them.
+- **Mutation coverage** beyond the 38 deliberate faults of `jx/mutate.jl`. 36 of them are caught by `test_v49.jl`,
+`test_v47.jl`, `test_protocols.jl`, `test_compiler.jl` or `test_finance.jl` (34 in one full run, two by a test
+strengthened after it). The other two change nothing that can be seen: a second mechanism does the same job. The faults
+were chosen by hand, most of them by a reviewer; on 4.8, 20 of 34 had survived.
 
 ## 8. Tools and AI use
 

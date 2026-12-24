@@ -28,7 +28,7 @@ Verification levels, from the weakest to the strongest:
   Two exceptions share more: the CAN peer uses the product's frame codec (`PWC.can_frame`), and USB full speed is a
   loopback. All host accesses go through the bit-level SPI pins. Nothing on this page has run on hardware.
 - **T**: the golden-model traces are replayed on the generated Verilog, comparing every output on every clock
-  (`jx/trace_equiv.jl`): 495 traces of all eleven suites, 103.9 M clocks, 0 mismatches on the 4.8 RTL
+  (`jx/trace_equiv.jl`): 767 traces of all twelve suites, 109.2 M clocks, 0 mismatches on the 4.9 RTL
   ([VERIFICATION.md](VERIFICATION.md), section 3). This shows that the compiler was faithful on those stimuli; the model is
   the design source, so it is not a second opinion on the design.
 - **R / GL**: cocotb benches on the Tiny Tapeout top level, at RTL and at gate level (`test/test.py`). The gate-level
@@ -41,7 +41,8 @@ Verification levels, from the weakest to the strongest:
 - **F**: Lean proofs of program properties on the ISA semantics ([FORMAL.md](FORMAL.md)).
 
 Families compiled by the protocol compiler (`jx/pwc/`) are run from compiled images. The four SMs share one
-execute datapath, so one SM tick is 4 x clkdiv clocks: 12.5 M ticks/s at 50 MHz with clkdiv 1.
+execute datapath, so one SM tick is 4 x clkdiv clocks: 12.5 M ticks/s at 50 MHz with clkdiv 1. (50 MHz holds at the typical corner;
+at the slowest one the layout is timed for 45.45 MHz, and the rates scale with it.)
 
 | protocol (compiler name) | roles | standard settings covered | top rate at 50 MHz | uses | chip does | host does | tests (checks) | verified | docs |
 |---|---|---|---|---|---|---|---|---|---|

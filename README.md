@@ -154,10 +154,10 @@ MsgSeqNum and chosen tags, `fix_tx` appends the trailer, and the session (Logon,
 ResendRequest, Logout) runs on the host. Two state-machine programs replaced 15 % of the chip's flip-flops; what is
 lost is the rate (the engine took a byte per clock, a state machine takes a byte per handshake).
 
-**The air-gapped link (new in 4.8).** Two chips exchange data with no wire between them: one keys the carrier of an
+**The air-gapped link (a stretch goal, new in 4.8).** Two chips exchange data with no wire between them: one keys the carrier of an
 on-chip ring oscillator onto a pad, the other detects it on an input pin, and any protocol with one line per
 direction rides on it. The idea is the author's. It has been simulated in three stages, each replacing models by
-something closer to silicon ([RADIO.md](docs/RADIO.md)):
+something closer to silicon ([RADIO.md](docs/RADIO.md)). These runs were made on 4.8; 4.9 does not change the radio's logic:
 
 | stage | what is real in it | result |
 |---|---|---|
@@ -196,22 +196,25 @@ thermal node). No antenna, package or board has been built.
 
 | | what | result |
 |---|---|---|
-| **Proved** | temporal properties of six control blocks (FIFO, state-machine execution, host SPI, pending host accesses, SRAM port, memory BIST) on models tied to the Julia code | 248 hold and 26 are refuted, all as the run expects (the 26 must fail: an assumption dropped, or a wrong property kept as a finding); Lean checked 141 of the verdicts |
+| **Proved** | temporal properties of six control blocks (FIFO, state-machine execution, host SPI, pending host accesses, SRAM port, memory BIST) on models tied to the Julia code | 248 hold and 26 are refuted, all as the run expects (the 26 must fail: an assumption dropped, or a wrong property kept as a finding); Lean checked 141 of the verdicts (on 4.7) |
 | | Lean 4 proofs about three programs on a mirrored instruction-set semantics | no `sorry`, no axioms |
 | | SymbiYosys invariants of the RTL | proved on RTL from before the 4.6 freeze; not repeated since |
-| **Simulated** | Julia model against peer models, through the host SPI pins | 2,914 checks in eleven suites, all pass (`model` CI job) |
-| | generated RTL against the Julia model, every output on every clock | 495 traces of all eleven suites, 103.9 M clocks, 0 mismatches |
+| **Simulated** | Julia model against peer models, through the host SPI pins | 3,044 checks in twelve suites, all pass (`model` CI job) |
+| | generated RTL against the Julia model, every output on every clock | 767 traces of all twelve suites, 109.2 M clocks, 0 mismatches |
 | | top level with the SRAM model, cocotb | 10 of 10 at RTL, 9 of 9 on the place-and-route netlist (the ring cannot run there) |
 | | the netlist extracted from the final GDS, cocotb | 9 of 9 |
 | | the radio link between two chips: RTL with Verilog-A pads and coils, then transistor-level pads, then the extracted layout's timing | "BANSHEE" received at 94 mV of signal, with the input's bias trimmed to 20 mV ([RADIO.md](docs/RADIO.md)) |
-| **Layout** | supplies, shorts and SRAM ports on the GDS, the inside of the macro included; net cross-check of the DEF | SRAM supplies on `VPWR` / `VGND`, 0 shorts, 190 of 190 SRAM ports and 91,660 of 91,660 cells connected; 0 opens in 32,876 nets ([`tools/layout`](tools/layout/README.md)) |
+| **Layout** | supplies, shorts and SRAM ports on the GDS, the inside of the macro included; net cross-check of the DEF | SRAM supplies on `VPWR` / `VGND`, 0 shorts, 190 of 190 SRAM ports and 91,731 of 91,731 cells connected; 0 opens in 36,338 nets ([`tools/layout`](tools/layout/README.md)) |
 | | UART, SPI (modes 0-3) and I2C in both roles against protocol models by others (cocotbext, from PyPI) | 12 of 12 |
 | **Not checked** | RTL against gates by proof | not closed: 1,033 of 3,631 signals unproven on an earlier netlist ([FORMAL.md](docs/FORMAL.md)) |
 | | IR drop | no figure: the flow's power-grid analysis fails on the SRAM stripes |
 | | the coprocessor, learned engine and BIST at the top level or at gate level | model and RTL replay only |
-| | deliberately wrong designs (mutants) | a first run of 34: 14 caught, 20 survive ([list](docs/VERIFICATION.md#7-not-verified)) |
-| **Known defects** | four, found after the build; the main one: reading an empty RX FIFO can lose a word, so the host reads the level first | [VERIFICATION.md, section 6](docs/VERIFICATION.md#6-known-defects-of-version-48) |
+| | faults nobody thought of: of 38 deliberate faults in the core 36 are caught, and the other two have no visible effect | [`jx/mutate.jl`](jx/mutate.jl) |
 | | anything on hardware | no silicon |
+
+**Found and fixed in 4.9.** The third-party models and a last review found four defects in 4.8, the main one that reading an
+empty RX FIFO could lose a word. [VERIFICATION.md, section 6](docs/VERIFICATION.md#6-defects-of-version-48-fixed-in-49)
+lists them, each with the test that now guards it.
 
 What the trace replay does and does not show: the model is the design source, so "0 mismatches" proves the compiler
 was faithful on those stimuli. It does not test design intent; the peer models do that. The peers were written from
@@ -220,15 +223,21 @@ frame codec, and USB full speed is a loopback. [VERIFICATION.md](docs/VERIFICATI
 
 ## Physical result
 
-Tiny Tapeout flow (LibreLane 3.1.0rc1, IHP SG13CMOS5L), 20 ns clock (50 MHz), version 4.8:
+Tiny Tapeout flow (LibreLane 3.1.0rc1, IHP SG13CMOS5L), timed for 22 ns (45.45 MHz) at the slowest corner, version 4.9:
 
 | | |
 |---|---|
 | die, SRAM | 1724.16 x 710.64 µm (8x4 tiles); one 1024 x 32 macro |
-| cells | 33,215 standard cells (4,233 flip-flops, 100 clock gates), 50.8 % utilisation, 2.14 m of wire |
-| setup, slow corner (1.08 V, 125 C) | +0.69 ns |
-| hold, fast corner (1.32 V, -40 C) | +0.09 ns, after 2,811 hold buffers: the smallest margin of the design |
+| cells | 36,682 standard cells (4,233 flip-flops, 106 clock gates), 55.4 % utilisation, 2.27 m of wire |
+| setup, slow corner (1.08 V, 125 C) | +3.08 ns at 22 ns |
+| setup, typical corner (1.20 V, 25 C) | +8.54 ns at 22 ns |
+| hold, fast corner (1.32 V, -40 C) | +0.20 ns, after 5,484 hold buffers: the smallest margin of the design |
 | routing, LVS, antenna, precheck | 0 routing violations, LVS 0 errors, 0 antenna nets, Tiny Tapeout precheck passed |
+
+**Clock.** The layout is constrained to 22 ns (45.45 MHz) at the slowest corner (1.08 V, 125 C). The examples and the default
+clock are 50 MHz. Taking the 2 ns off the slacks above, this build also meets 50 MHz: by 6.5 ns at the typical corner and by
+about 1.1 ns at the slowest. Only 45.45 MHz is promised there, because another build of the same design may have less.
+Protocol rates scale with the clock, and every tool takes the actual one.
 
 Checks that are off or downgraded, and why, with the counts the flow printed: [VERIFICATION.md, section 5](docs/VERIFICATION.md#5-physical-sign-off).
 The demo board's RP2350 makes the project clock from its 12 MHz crystal through a PLL (Tiny Tapeout measured +92 ppm);
@@ -250,7 +259,8 @@ The competition asks for AI use to be described.
 - **How its output was checked.** Every claim here is tied to a command that reproduces it. The formal properties
   found defects the tests had not (`formal/props`). Before submission, three independent AI reviewers with no access
   to the development history were asked to find reasons this entry would lose; this README, the limits table and
-  the removal of several claims are the result, and so is the list of known defects.
+  the removal of several claims are the result, and so is version 4.9, which fixes the four defects they and the
+  third-party models found.
 - **What that does not give.** The peer models and the design have the same author, so a shared misreading of a
   specification would pass. No human has reviewed the generated Verilog line by line.
 

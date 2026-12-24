@@ -14,7 +14,9 @@ spec (JSON / Markdown table / CSV / Julia Dict)
 ```
 
 Code: `jx/pwc/` (module `PWC`), examples: `examples/protocols/`, tests: `jx/test_compiler.jl` (117 golden-model tests,
-every protocol against a separately written peer model or its partner protocol).
+every protocol against a separately written peer model or its partner protocol). Unknown parameters and machine numbers
+outside 0 to 3 are errors, and every image first stops what an earlier one may have left running (all machines, the lane, the
+learned engine, the radio).
 
 ## Quick start
 

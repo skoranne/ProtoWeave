@@ -134,7 +134,7 @@ SM registers:
 | 3 | EXECCTRL | wrap_bottom/top [15:0], jmp_pin [20:16], side_pindir [21] |
 | 4 | SHIFTCTRL | in_right[0], out_right[1], autopush[2], autopull[3], push_th[8:4], pull_th[13:9] (0 = 16) |
 | 5 | TXFIFO | write pushes |
-| 6 | RXFIFO | read pops: [15:0] the word; version 4.7: [18:16] the FIFO level before the pop (0: no word), but a read at level 0 still pops, so a word arriving during it is lost: read FSTAT first (known defect, `VERIFICATION.md` section 6) |
+| 6 | RXFIFO | read pops: [15:0] the word; version 4.7: [18:16] the FIFO level before the pop (0: no word), so one streaming read can drain the FIFO without reading FSTAT (from 4.9 on; 4.7 and 4.8 could lose a word there) |
 | 7 | FSTAT | [7:0] TX level, [15:8] RX level |
 | 8 | CRCPOLY | |
 | 9 | CRC | current value |
@@ -154,7 +154,7 @@ Globals:
 | 4 | TIME | free-running clock counter |
 | 5 | ID | `0x4A585057` "JXPW" |
 | 6 | SMEN | [3:0] enable mask (start SMs together), [11:8] divider phase reset |
-| 7 | VERSION | `0x00040800` (4.7: `0x00040700`, 4.6: `0x00040600`) |
+| 7 | VERSION | `0x00040900` (4.8: `0x00040800`, 4.7: `0x00040700`, 4.6: `0x00040600`) |
 
 Version 4.7 differs from 4.6 by: the XCHG instruction (an OUT that also shifts the pins in, in the same step,
 [ISA.md](ISA.md)); the RX FIFO level in the RX read word; the reset synchroniser in `src/project.v`; the lane
